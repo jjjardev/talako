@@ -40,9 +40,33 @@ android {
         }
     }
 
+    signingConfigs {
+        create("release") {
+            // Provide these via environment variables in CI or local release
+            // builds. The debug keystore must never sign a production APK.
+            val keystorePath = System.getenv("TALAKO_RELEASE_KEYSTORE")
+            val keystorePassword = System.getenv("TALAKO_RELEASE_KEYSTORE_PASSWORD")
+            val keyAlias = System.getenv("TALAKO_RELEASE_KEY_ALIAS")
+            val keyPassword = System.getenv("TALAKO_RELEASE_KEY_PASSWORD")
+            if (!keystorePath.isNullOrBlank() && !keystorePassword.isNullOrBlank()) {
+                storeFile = file(keystorePath)
+                storePassword = keystorePassword
+                this.keyAlias = keyAlias ?: "talako"
+                this.keyPassword = keyPassword ?: keystorePassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("debug")
+            val releaseConfig = signingConfigs.getByName("release")
+            // Only attach release signing when a keystore was actually supplied;
+            // otherwise the build fails rather than shipping a debug-signed APK.
+            if (releaseConfig.storeFile != null) {
+                signingConfig = releaseConfig
+            } else {
+                isDebuggable = false
+            }
         }
     }
 }

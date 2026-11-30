@@ -27,20 +27,49 @@ Future<void> openPayFlow(
   if (amount == null) return;
   if (!context.mounted) return;
 
-  final isFull = isFullPayment(amount, t.remaining);
   final messenger = ScaffoldMessenger.of(context);
   final provider = context.read<TransactionsProvider>();
+  final paidBefore = await provider.getPaidAmount(t.id);
+  final success = await provider.processPayment(t.id, amount);
+  if (!success) {
+    showAutoDismissSnackBar(
+      messenger,
+      message: 'Payment was not recorded. Please try again.',
+    );
+    onAfter?.call();
+    return;
+  }
+
+  final isFull = isFullPayment(amount, t.remaining);
   showAutoDismissSnackBar(
     messenger,
-    message: isFull ? 'Payment complete!' : 'Payment of ${formatCurrency(amount)} recorded',
+    message: isFull
+        ? 'Payment complete!'
+        : 'Payment of ${formatCurrency(amount)} recorded',
     action: SnackBarAction(
       label: 'Undo',
-      onPressed: () {
+      onPressed: () async {
         messenger.clearSnackBars();
-        provider.reversePayment(t.id, amount);
+        // Revalidate: never subtract from a receipt whose payment state changed
+        // while the snackbar was visible.
+        if (paidBefore == null) return;
+        final current = await provider.getPaidAmount(t.id);
+        if (current == null || current != paidBefore + amount) {
+          showAutoDismissSnackBar(
+            messenger,
+            message: 'Receipt changed — undo unavailable.',
+          );
+          return;
+        }
+        final reversed = await provider.reversePayment(t.id, amount);
+        if (!reversed) {
+          showAutoDismissSnackBar(
+            messenger,
+            message: 'Undo failed. Please review the receipt.',
+          );
+        }
       },
     ),
   );
-  await provider.loadActiveTransactions();
   onAfter?.call();
 }

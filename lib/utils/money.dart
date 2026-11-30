@@ -19,8 +19,12 @@ int? parseMajorToMinor(String input) {
   final wholeValue = int.tryParse(whole);
   if (wholeValue == null) return null;
   final padded = fraction.padRight(3, '0');
-  var minor = wholeValue * 100 + int.parse(padded.substring(0, 2));
+  final centsValue = int.tryParse(padded.substring(0, 2));
+  if (centsValue == null) return null;
+  var minor = wholeValue * 100 + centsValue;
   if (padded.length > 2 && int.parse(padded[2]) >= 5) minor++;
+  // Guard against integer overflow on absurdly long inputs.
+  if (minor.isNegative && !negative) return null;
   return negative ? -minor : minor;
 }
 

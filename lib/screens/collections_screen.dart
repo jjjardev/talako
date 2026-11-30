@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../providers/transactions_provider.dart';
 import '../providers/customers_provider.dart';
 import '../providers/inventory_provider.dart';
+import '../utils/app_colors.dart';
 import '../utils/backup_service.dart';
 import '../utils/currency_format.dart';
 import '../utils/date_format.dart';
@@ -117,7 +118,10 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
                     ? '${filter.label} (${provider.transcribedCount})'
                     : filter.label),
                 selected: provider.filter == filter,
-                onSelected: (_) => provider.setFilter(filter),
+                onSelected: (_) {
+                  setState(() => _searchQuery = '');
+                  provider.setFilter(filter);
+                },
               ),
             ),
         ],
@@ -134,27 +138,32 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
       CreditBookFilter.allOpen || CreditBookFilter.active =>
         grouped ? _filteredGrouped(provider).isNotEmpty : _filteredIndividual(provider).isNotEmpty,
     };
-
-    if (!hasData) {
-      return Column(
-        children: [
-          _buildSummaryBar(provider),
-          Expanded(child: _buildEmpty(context, provider)),
-        ],
-      );
-    }
+    final totalRows = switch (provider.filter) {
+      CreditBookFilter.transcribed => provider.transcribedTransactions.length,
+      _ => provider.activeTransactions.length,
+    };
 
     return Column(
       children: [
         _buildSummaryBar(provider),
+        // Search stays visible even when nothing matches, so the user can
+        // always edit or clear the query instead of hitting a dead end.
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           child: TextField(
+            key: const Key('credit_search_field'),
             decoration: InputDecoration(
               hintText: grouped || provider.filter == CreditBookFilter.transcribed
                   ? 'Search customers...'
                   : 'Search by name...',
               prefixIcon: const Icon(Icons.search, size: 20),
+              suffixIcon: _searchQuery.isEmpty
+                  ? null
+                  : IconButton(
+                      icon: const Icon(Icons.clear),
+                      tooltip: 'Clear search',
+                      onPressed: () => setState(() => _searchQuery = ''),
+                    ),
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
               isDense: true,
               contentPadding: const EdgeInsets.symmetric(vertical: 10),
@@ -163,16 +172,77 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
           ),
         ),
         Expanded(
-          child: RefreshIndicator(
-            onRefresh: () => provider.loadActiveTransactions(),
-            child: provider.filter == CreditBookFilter.transcribed
-                ? _buildTranscribedList(provider)
-                : grouped
-                    ? _buildGroupedList(provider)
-                    : _buildIndividualList(provider),
-          ),
+          child: provider.isLoading
+              ? const Center(child: CircularProgressIndicator())
+              : provider.error != null
+                  ? _buildError(context, provider)
+                  : !hasData
+                      ? _searchQuery.isNotEmpty && totalRows > 0
+                          ? _buildNoResults(context)
+                          : _buildEmpty(context, provider)
+                      : RefreshIndicator(
+                          onRefresh: provider.reload,
+                          child: provider.filter == CreditBookFilter.transcribed
+                              ? _buildTranscribedList(provider)
+                              : grouped
+                                  ? _buildGroupedList(provider)
+                                  : _buildIndividualList(provider),
+                        ),
         ),
       ],
+    );
+  }
+
+  Widget _buildNoResults(BuildContext context) {
+    return Center(
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.search_off, size: 56, color: Colors.grey),
+            const SizedBox(height: 12),
+            Text('No results for "$_searchQuery"',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 16, color: Colors.grey)),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: Colors.teal),
+              onPressed: () => setState(() => _searchQuery = ''),
+              icon: const Icon(Icons.clear),
+              label: const Text('Clear search'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildError(BuildContext context, TransactionsProvider provider) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.cloud_off_outlined, size: 56, color: Colors.red),
+            const SizedBox(height: 12),
+            const Text('Could not load the Credit Book',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            Text(provider.error ?? '',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 13, color: Colors.grey)),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: () => provider.reload(),
+              icon: const Icon(Icons.refresh),
+              label: const Text('Try again'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -285,15 +355,36 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
               ),
             );
             if (ok != true) return false;
-            await provider.processPayment(t.id, amountPaid);
+            final paidBefore = await provider.getPaidAmount(t.id);
+            final success = await provider.processPayment(t.id, amountPaid);
             if (!context.mounted) return false;
+            final messenger = ScaffoldMessenger.of(context);
+            if (!success) {
+              showAutoDismissSnackBar(messenger,
+                  message: 'Could not record payment. Please try again.');
+              return false;
+            }
             showAutoDismissSnackBar(
-              ScaffoldMessenger.of(context),
+              messenger,
               message:
                   '${t.customerName} fully paid · ${formatCurrency(amountPaid)}',
               action: SnackBarAction(
                 label: 'Undo',
-                onPressed: () => provider.reversePayment(t.id, amountPaid),
+                onPressed: () async {
+                  messenger.clearSnackBars();
+                  if (paidBefore == null) return;
+                  final current = await provider.getPaidAmount(t.id);
+                  if (current == null || current != paidBefore + amountPaid) {
+                    showAutoDismissSnackBar(messenger,
+                        message: 'Receipt changed — undo unavailable.');
+                    return;
+                  }
+                  final reversed = await provider.reversePayment(t.id, amountPaid);
+                  if (!reversed) {
+                    showAutoDismissSnackBar(messenger,
+                        message: 'Undo failed. Please review the receipt.');
+                  }
+                },
               ),
             );
             return false;
@@ -374,7 +465,9 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
         );
       },
     );
-    if (!_alphaSort) return list;
+    // D-R42/AC-R20: the fast-scroll strip is available whenever the book is
+    // grouped by customer, regardless of the chosen sort order.
+    if (sorted.isEmpty) return list;
     return Stack(
       children: [
         list,
@@ -431,16 +524,19 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            ListTile(
-              leading: Icon(t.transcribedToBook
-                  ? Icons.menu_book
-                  : Icons.menu_book_outlined,
-                  color: Colors.teal),
-              title: Text(t.transcribedToBook
-                  ? 'Untranscribe'
-                  : 'Mark transcribed to book'),
-              onTap: () => Navigator.pop(ctx, 'toggle'),
-            ),
+            // Owner-use rows are not book debts (spec T5): never offer
+            // transcription for them.
+            if (!t.isOwnerConsumption)
+              ListTile(
+                leading: Icon(t.transcribedToBook
+                    ? Icons.menu_book
+                    : Icons.menu_book_outlined,
+                    color: Colors.teal),
+                title: Text(t.transcribedToBook
+                    ? 'Untranscribe'
+                    : 'Mark transcribed to book'),
+                onTap: () => Navigator.pop(ctx, 'toggle'),
+              ),
             ListTile(
               leading: const Icon(Icons.edit_outlined),
               title: const Text('Edit receipt'),
@@ -465,13 +561,16 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
       return;
     }
     final wasTranscribed = t.transcribedToBook;
-    if (wasTranscribed) {
-      await provider.unmarkTranscribed(t.id);
-    } else {
-      await provider.markTranscribed(t.id);
-    }
+    final success = wasTranscribed
+        ? await provider.unmarkTranscribed(t.id)
+        : await provider.markTranscribed(t.id);
     if (!context.mounted) return;
     final messenger = ScaffoldMessenger.of(context);
+    if (!success) {
+      showAutoDismissSnackBar(messenger,
+          message: 'Transcription could not be updated. Please try again.');
+      return;
+    }
     showAutoDismissSnackBar(
       messenger,
       message: wasTranscribed
@@ -479,12 +578,21 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
           : 'Marked transcribed to book',
       action: SnackBarAction(
         label: 'Undo',
-        onPressed: () {
+        onPressed: () async {
           messenger.clearSnackBars();
-          if (wasTranscribed) {
-            provider.markTranscribed(t.id);
-          } else {
-            provider.unmarkTranscribed(t.id);
+          // Only undo if the transcription state is still what we changed.
+          final current = await provider.isTranscribed(t.id);
+          if (current == null || current != !wasTranscribed) {
+            showAutoDismissSnackBar(messenger,
+                message: 'Receipt changed — undo unavailable.');
+            return;
+          }
+          final ok = wasTranscribed
+              ? await provider.markTranscribed(t.id)
+              : await provider.unmarkTranscribed(t.id);
+          if (!ok) {
+            showAutoDismissSnackBar(messenger,
+                message: 'Undo failed. Please try again.');
           }
         },
       ),
@@ -516,9 +624,11 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
           .showSnackBar(SnackBar(content: Text(error)));
       return;
     }
-    context.read<CustomersProvider>().loadCustomers();
-    context.read<InventoryProvider>().loadInventory();
-    await provider.loadActiveTransactions();
+    await Future.wait([
+      context.read<CustomersProvider>().loadCustomers(),
+      context.read<InventoryProvider>().loadInventory(),
+      provider.loadActiveTransactions(),
+    ]);
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Backup restored successfully')));
@@ -570,28 +680,31 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
           child: Column(
             children: [
               if (overdueTotal > 0)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  margin: const EdgeInsets.only(bottom: 8),
-                  decoration: BoxDecoration(
-                    color: Colors.red.shade50,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.red.shade200),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.warning, color: Colors.red, size: 20),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Overdue: ${formatCurrency(overdueTotal)}'
-                          '${provider.overdueCountAll > 0 ? ' · ${provider.overdueCountAll} receipt(s)' : ''}',
-                          style: const TextStyle(color: Colors.red, fontWeight: FontWeight.bold, fontSize: 16),
+                Builder(builder: (context) {
+                  final c = AppColors.of(context);
+                  return Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    margin: const EdgeInsets.only(bottom: 8),
+                    decoration: BoxDecoration(
+                      color: c.overdueSurface,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: c.overdueForeground.withValues(alpha: 0.35)),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.warning, color: c.overdueForeground, size: 20),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Overdue: ${formatCurrency(overdueTotal)}'
+                            '${provider.overdueCountAll > 0 ? ' · ${provider.overdueCountAll} receipt(s)' : ''}',
+                            style: TextStyle(color: c.overdueForeground, fontWeight: FontWeight.bold, fontSize: 16),
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
+                      ],
+                    ),
+                  );
+                }),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -630,25 +743,26 @@ class _TransactionTile extends StatelessWidget {
     final cutoff14 = DateTime.now().subtract(const Duration(days: 14));
     final cutoff7 = DateTime.now().subtract(const Duration(days: 7));
 
+    final c = AppColors.of(context);
     Color bgColor;
     Color textColor;
-    Color moneyColor;
+    String statusLabel;
     String daysLabel;
     final formattedDate = formatDate(t.date);
     if (txnDate.isBefore(cutoff14)) {
-      bgColor = Colors.red.shade50;
-      textColor = Colors.red.shade800;
-      moneyColor = Colors.red.shade900;
-      daysLabel = '$daysAgo days ago - $formattedDate (Overdue!)';
+      bgColor = c.overdueSurface;
+      textColor = c.overdueForeground;
+      statusLabel = 'Overdue';
+      daysLabel = '$daysAgo days ago - $formattedDate';
     } else if (txnDate.isBefore(cutoff7)) {
-      bgColor = Colors.orange.shade50;
-      textColor = Colors.orange.shade800;
-      moneyColor = Colors.orange.shade900;
+      bgColor = c.watchSurface;
+      textColor = c.watchForeground;
+      statusLabel = 'Watch';
       daysLabel = '$daysAgo days ago - $formattedDate';
     } else {
-      bgColor = Colors.grey.shade50;
-      textColor = Colors.grey.shade800;
-      moneyColor = Colors.grey.shade900;
+      bgColor = c.recentSurface;
+      textColor = c.recentForeground;
+      statusLabel = 'Recent';
       daysLabel = daysAgo == 0 ? 'Today - $formattedDate' : '$daysAgo days ago - $formattedDate';
     }
 
@@ -690,8 +804,19 @@ class _TransactionTile extends StatelessWidget {
                     ),
                   ),
                 ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: bgColor,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: textColor.withValues(alpha: 0.4)),
+                  ),
+                  child: Text(statusLabel,
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: textColor)),
+                ),
+                const SizedBox(width: 4),
                 Text(daysLabel,
-                  style: TextStyle(fontSize: 12, color: textColor.withValues(alpha: 0.6))),
+                  style: TextStyle(fontSize: 12, color: textColor.withValues(alpha: 0.75))),
               ],
             ),
             const SizedBox(height: 8),
@@ -733,10 +858,10 @@ class _TransactionTile extends StatelessWidget {
             Row(
               children: [
                 Text('Paid: ${formatCurrency(t.paidAmount)} of ${formatCurrency(t.totalAmount)}',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: moneyColor)),
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: textColor)),
                 const Spacer(),
                 Text(formatCurrency(t.remaining),
-                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: moneyColor)),
+                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: textColor)),
                 const SizedBox(width: 8),
                 SizedBox(
                   height: 48,
@@ -860,21 +985,18 @@ class _GroupedTile extends StatelessWidget {
     final cutoff14 = DateTime.now().subtract(const Duration(days: 14));
     final cutoff7 = DateTime.now().subtract(const Duration(days: 7));
 
+    final c = AppColors.of(context);
     Color bgColor;
     Color textColor;
-    Color moneyColor;
     if (oldestDate.isBefore(cutoff14)) {
-      bgColor = Colors.red.shade50;
-      textColor = Colors.red.shade800;
-      moneyColor = Colors.red.shade900;
+      bgColor = c.overdueSurface;
+      textColor = c.overdueForeground;
     } else if (oldestDate.isBefore(cutoff7)) {
-      bgColor = Colors.orange.shade50;
-      textColor = Colors.orange.shade800;
-      moneyColor = Colors.orange.shade900;
+      bgColor = c.watchSurface;
+      textColor = c.watchForeground;
     } else {
-      bgColor = Colors.grey.shade50;
-      textColor = Colors.grey.shade800;
-      moneyColor = Colors.grey.shade900;
+      bgColor = c.recentSurface;
+      textColor = c.recentForeground;
     }
 
     return Card(
@@ -906,12 +1028,12 @@ class _GroupedTile extends StatelessWidget {
               Row(
                 children: [
                   Text('Paid: ${formatCurrency(g.paidAmount)} of ${formatCurrency(g.totalAmount)}',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: moneyColor)),
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: textColor)),
                   const Spacer(),
                   Text(formatCurrency(g.remaining),
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: moneyColor)),
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: textColor)),
                   const SizedBox(width: 8),
-                  Icon(Icons.chevron_right, color: moneyColor),
+                  Icon(Icons.chevron_right, color: textColor),
                 ],
               ),
             ],

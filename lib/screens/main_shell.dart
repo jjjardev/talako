@@ -127,18 +127,26 @@ class _MainShellState extends State<MainShell> {
       );
     }
     if (index == 1) {
-      return FloatingActionButton(
-        tooltip: 'Add item',
-        onPressed: () => showModalBottomSheet(
-          context: context,
-          isScrollControlled: true,
-          useSafeArea: true,
-          shape: const RoundedRectangleBorder(
-            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-          ),
-          builder: (_) => const AddItemSheet(),
-        ),
-        child: const Icon(Icons.add),
+      // Adding an item makes no sense on the Shopping list segment, where the
+      // FAB would also overlap the Restock all action.
+      return ValueListenableBuilder<StockSegment>(
+        valueListenable: _stockSegment,
+        builder: (context, segment, _) {
+          if (segment == StockSegment.shopping) return const SizedBox.shrink();
+          return FloatingActionButton(
+            tooltip: 'Add item',
+            onPressed: () => showModalBottomSheet(
+              context: context,
+              isScrollControlled: true,
+              useSafeArea: true,
+              shape: const RoundedRectangleBorder(
+                borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+              ),
+              builder: (_) => const AddItemSheet(),
+            ),
+            child: const Icon(Icons.add),
+          );
+        },
       );
     }
     return null;

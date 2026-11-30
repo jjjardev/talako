@@ -593,13 +593,15 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
       _saving = true;
       _nameError = null;
     });
-    final price = parseMajorToMinor(_price.text.trim()) ?? widget.item.price;
+    // An empty or zero price is a real value (e.g. ingredients): persist 0
+    // instead of passing null, which copyWith interprets as "keep old price".
+    final price = parseMajorToMinor(_price.text.trim());
     final statusChanged = _stockStatus != widget.item.stockStatus;
     final nowIso = statusChanged ? DateTime.now().toIso8601String() : null;
     final error = await context.read<InventoryProvider>().updateItem(
           widget.item.copyWith(
             name: newName,
-            price: price <= 0 ? null : price,
+            price: price ?? 0,
             usageType: _usageType,
             stockStatus: _stockStatus,
             notes: _notes.text.trim().isEmpty ? null : _notes.text.trim(),

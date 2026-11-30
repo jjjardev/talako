@@ -9,6 +9,7 @@ import 'providers/transactions_provider.dart';
 import 'providers/theme_provider.dart';
 import 'screens/main_shell.dart';
 import 'screens/onboarding_screen.dart';
+import 'utils/app_colors.dart';
 
 /// Demo entry — side-by-side install (`com.talako.app.demo`, `TalaKo Demo`).
 /// Same codebase, separate DB (`talako_demo.db`), preset local data, no internet.
@@ -75,12 +76,14 @@ class TalaKoDemoApp extends StatelessWidget {
               foregroundColor: Colors.white,
             ),
             cardTheme: const CardThemeData(color: Color(0xFF1E1E1E)),
+            extensions: const [AppColors.dark],
           ),
           theme: ThemeData.light(useMaterial3: true).copyWith(
             colorScheme: ColorScheme.fromSeed(
               seedColor: const Color(0xFF00897B),
               brightness: Brightness.light,
             ),
+            extensions: const [AppColors.light],
           ),
           home: showOnboarding ? const OnboardingScreen() : const MainShell(),
         );

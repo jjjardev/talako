@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -150,7 +151,7 @@ class SettingsScreen extends StatelessWidget {
             child: ListTile(
               leading: Icon(Icons.info_outline),
               title: Text('TalaKo'),
-              subtitle: Text('Version 2.16.0 · Offline only'),
+              subtitle: _VersionLabel(),
             ),
           ),
         ],
@@ -208,9 +209,14 @@ class SettingsScreen extends StatelessWidget {
       await DatabaseHelper.instance.importBackup(data);
       await BackupService.markBackedUp();
       if (!context.mounted) return;
-      context.read<CustomersProvider>().loadCustomers();
-      context.read<TransactionsProvider>().loadActiveTransactions();
-      context.read<InventoryProvider>().loadInventory();
+      // Wait for every provider to reload before claiming success, otherwise
+      // stale pre-restore data can remain on screen.
+      await Future.wait([
+        context.read<CustomersProvider>().loadCustomers(),
+        context.read<TransactionsProvider>().loadActiveTransactions(),
+        context.read<InventoryProvider>().loadInventory(),
+      ]);
+      if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Backup restored successfully')));
     } catch (e, s) {
@@ -267,9 +273,12 @@ class SettingsScreen extends StatelessWidget {
       await DatabaseHelper.instance.restoreRawDatabase(path);
       await BackupService.markBackedUp();
       if (!context.mounted) return;
-      context.read<CustomersProvider>().loadCustomers();
-      context.read<TransactionsProvider>().loadActiveTransactions();
-      context.read<InventoryProvider>().loadInventory();
+      await Future.wait([
+        context.read<CustomersProvider>().loadCustomers(),
+        context.read<TransactionsProvider>().loadActiveTransactions(),
+        context.read<InventoryProvider>().loadInventory(),
+      ]);
+      if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Database restored successfully')));
     } catch (e, s) {
@@ -420,6 +429,27 @@ Top sellers:
           );
         },
       ),
+    );
+  }
+}
+
+/// Reads the installed version at runtime so the About text never drifts
+/// from pubspec.yaml on a release.
+class _VersionLabel extends StatelessWidget {
+  const _VersionLabel();
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<PackageInfo>(
+      future: PackageInfo.fromPlatform(),
+      builder: (context, snapshot) {
+        final version = snapshot.data?.version ?? '';
+        final build = snapshot.data?.buildNumber ?? '';
+        final label = version.isEmpty
+            ? 'Offline only'
+            : 'Version $version${build.isEmpty ? '' : '+$build'} · Offline only';
+        return Text(label);
+      },
     );
   }
 }

@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:provider/provider.dart';
-import '../providers/transactions_provider.dart';
 import '../utils/currency_format.dart';
 import '../utils/money.dart';
 
@@ -23,7 +21,6 @@ class PaySheet extends StatefulWidget {
 
 class _PaySheetState extends State<PaySheet> {
   String _input = '';
-  bool _submitting = false;
 
   int get _displayAmount => parseMajorToMinor(_input) ?? 0;
 
@@ -58,6 +55,7 @@ class _PaySheetState extends State<PaySheet> {
               const Spacer(),
               IconButton(
                 icon: const Icon(Icons.close),
+                tooltip: 'Close',
                 onPressed: () => Navigator.pop(context),
               ),
             ],
@@ -131,25 +129,19 @@ class _PaySheetState extends State<PaySheet> {
             width: double.infinity,
             height: 52,
             child: ElevatedButton(
-              onPressed: _isValid && !_submitting ? _confirm : null,
+              onPressed: _isValid ? _confirm : null,
               style: ElevatedButton.styleFrom(
                 backgroundColor: Colors.green,
                 foregroundColor: Colors.white,
                 disabledBackgroundColor: Colors.grey.shade300,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
               ),
-              child: _submitting
-                  ? const SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2, color: Colors.white))
-                  : Text(
-                      _isFullPayment
-                          ? 'Confirm Full Payment'
-                          : 'Confirm Payment (${formatCurrency(_displayAmount)})',
-                      style: const TextStyle(fontSize: 18),
-                    ),
+              child: Text(
+                _isFullPayment
+                    ? 'Confirm Full Payment'
+                    : 'Confirm Payment (${formatCurrency(_displayAmount)})',
+                style: const TextStyle(fontSize: 18),
+              ),
             ),
           ),
           const SizedBox(height: 12),
@@ -253,18 +245,11 @@ class _PaySheetState extends State<PaySheet> {
     );
   }
 
-  Future<void> _confirm() async {
-    if (_submitting) return;
-    setState(() => _submitting = true);
+  void _confirm() {
     HapticFeedback.mediumImpact();
-    final provider = context.read<TransactionsProvider>();
-    if (_isFullPayment) {
-      await provider.processPayment(widget.transactionId, widget.remainingBalance);
-    } else {
-      await provider.processPayment(widget.transactionId, _displayAmount);
-    }
-    if (mounted) {
-      Navigator.pop(context, _isFullPayment ? widget.remainingBalance : _displayAmount);
-    }
+    // The sheet only returns the amount. openPayFlow owns the write so it can
+    // gate the success snackbar and Undo on the actual database result.
+    Navigator.pop(context,
+        _isFullPayment ? widget.remainingBalance : _displayAmount);
   }
 }

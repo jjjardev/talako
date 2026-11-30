@@ -141,9 +141,13 @@ class _AddCreditSheetState extends State<AddCreditSheet> {
           message: _cashSale ? 'Sale recorded' : 'Credit added',
           action: SnackBarAction(
             label: 'Undo',
-            onPressed: () {
+            onPressed: () async {
               messenger.clearSnackBars();
-              txnProvider.deleteTransaction(txnId);
+              final removed = await txnProvider.deleteTransaction(txnId);
+              if (!removed) {
+                showAutoDismissSnackBar(messenger,
+                    message: 'Undo failed. Please delete the receipt manually.');
+              }
             },
           ),
         );
@@ -218,6 +222,7 @@ class _AddCreditSheetState extends State<AddCreditSheet> {
                 const Spacer(),
                 IconButton(
                   icon: const Icon(Icons.close),
+                  tooltip: 'Close',
                   onPressed: () => Navigator.pop(context),
                 ),
               ],
@@ -272,7 +277,16 @@ class _AddCreditSheetState extends State<AddCreditSheet> {
                       icon: const Icon(Icons.add),
                       label: const Text('Add another item'),
                       onPressed: () {
-                        setState(() => _items.insert(0, _LineItem()));
+                        setState(() => _items.add(_LineItem()));
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (_scrollController.hasClients) {
+                            _scrollController.animateTo(
+                              _scrollController.position.maxScrollExtent,
+                              duration: const Duration(milliseconds: 250),
+                              curve: Curves.easeOut,
+                            );
+                          }
+                        });
                       },
                     ),
                   ],
@@ -364,8 +378,9 @@ class _AddCreditSheetState extends State<AddCreditSheet> {
                     children: [
                       IconButton(
                         icon: const Icon(Icons.remove_circle_outline, size: 20),
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(),
+                        tooltip: 'Decrease quantity',
+                        constraints:
+                            const BoxConstraints(minWidth: 40, minHeight: 40),
                         onPressed: item.quantity > 1
                             ? () => setState(() => item.quantity--)
                             : null,
@@ -373,8 +388,9 @@ class _AddCreditSheetState extends State<AddCreditSheet> {
                       Text('${item.quantity}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                       IconButton(
                         icon: const Icon(Icons.add_circle_outline, size: 20),
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(),
+                        tooltip: 'Increase quantity',
+                        constraints:
+                            const BoxConstraints(minWidth: 40, minHeight: 40),
                         onPressed: () => setState(() => item.quantity++),
                       ),
                     ],
@@ -420,8 +436,8 @@ class _AddCreditSheetState extends State<AddCreditSheet> {
                 if (_items.length > 1)
                   IconButton(
                     icon: const Icon(Icons.delete_outline, color: Colors.red, size: 20),
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(),
+                    tooltip: 'Remove item',
+                    constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
                     onPressed: () => setState(() => _items.remove(item)),
                   ),
               ],

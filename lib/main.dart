@@ -9,6 +9,7 @@ import 'providers/theme_provider.dart';
 import 'screens/main_shell.dart';
 import 'screens/onboarding_screen.dart';
 import 'screens/recovery_screen.dart';
+import 'utils/app_colors.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -54,12 +55,14 @@ class TalaKoApp extends StatelessWidget {
               foregroundColor: Colors.white,
             ),
             cardTheme: const CardThemeData(color: Color(0xFF1E1E1E)),
+            extensions: const [AppColors.dark],
           ),
           theme: ThemeData.light(useMaterial3: true).copyWith(
             colorScheme: ColorScheme.fromSeed(
               seedColor: const Color(0xFF00897B),
               brightness: Brightness.light,
             ),
+            extensions: const [AppColors.light],
           ),
           home: _DatabaseGate(showOnboarding: showOnboarding),
         );

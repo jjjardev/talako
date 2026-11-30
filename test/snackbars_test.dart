@@ -23,11 +23,15 @@ void main() {
   testWidgets('auto-dismisses at deadline even if native timeout stalls', (tester) async {
     final messenger = await pumpApp(tester);
 
-    showAutoDismissSnackBar(messenger, message: 'Payment complete!');
+    showAutoDismissSnackBar(
+      messenger,
+      message: 'Payment complete!',
+      duration: const Duration(seconds: 2),
+    );
     await tester.pumpAndSettle();
     expect(find.text('Payment complete!'), findsOneWidget);
 
-    // Advance well past the 4s duration + watchdog buffer.
+    // Advance well past the 2s duration + watchdog buffer.
     await tester.pump(const Duration(seconds: 7));
     await tester.pumpAndSettle();
     expect(find.text('Payment complete!'), findsNothing,
@@ -69,7 +73,7 @@ void main() {
     expect(find.text('FIRST'), findsOneWidget);
 
     // Past SECOND's deadline, the queue drains within a bounded time.
-    await tester.pump(const Duration(seconds: 8));
+    await tester.pump(const Duration(seconds: 10));
     await tester.pumpAndSettle();
     expect(find.text('SECOND'), findsNothing, reason: 'newest must close by its deadline');
     expect(find.text('FIRST'), findsNothing,

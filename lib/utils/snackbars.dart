@@ -21,7 +21,9 @@ int _latestSeq = 0;
 ScaffoldFeatureController<SnackBar, SnackBarClosedReason> showAutoDismissSnackBar(
   ScaffoldMessengerState messenger, {
   required String message,
-  Duration duration = const Duration(seconds: 4),
+  // Long enough for a shop owner handling cash to notice and undo a
+  // money-affecting action before the snackbar expires.
+  Duration duration = const Duration(seconds: 8),
   SnackBarAction? action,
   Duration watchdogTick = const Duration(milliseconds: 500),
 }) {

@@ -76,7 +76,11 @@ class _AddItemSheetState extends State<AddItemSheet> {
               const Text('Add Item',
                   style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
               const Spacer(),
-              IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
+              IconButton(
+                icon: const Icon(Icons.close),
+                tooltip: 'Close',
+                onPressed: () => Navigator.pop(context),
+              ),
             ],
           ),
           const SizedBox(height: 12),

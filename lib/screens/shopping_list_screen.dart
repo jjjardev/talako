@@ -61,12 +61,29 @@ class ShoppingListScreen extends StatelessWidget {
               label: Text('Restock all (${items.length})'),
               onPressed: () async {
                 final count = items.length;
+                final confirmed = await showDialog<bool>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: Text('Restock all $count item(s)?'),
+                    content: const Text(
+                        'Every low or out-of-stock item will be marked Well Stocked.'),
+                    actions: [
+                      TextButton(
+                          onPressed: () => Navigator.pop(ctx, false),
+                          child: const Text('Cancel')),
+                      FilledButton(
+                          onPressed: () => Navigator.pop(ctx, true),
+                          child: const Text('Restock all')),
+                    ],
+                  ),
+                );
+                if (confirmed != true || !context.mounted) return;
                 final ids = items.map((i) => i.id!).toList();
                 await context.read<InventoryProvider>().restock(ids);
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                     content: Text('$count item(s) restocked — all now Well Stocked'),
-                    duration: const Duration(seconds: 2),
+                    duration: const Duration(seconds: 4),
                   ));
                 }
               },

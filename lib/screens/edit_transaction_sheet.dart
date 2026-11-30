@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../database/database_helper.dart';
 import '../providers/transactions_provider.dart';
 import '../utils/currency_format.dart';
 import '../utils/money.dart';
@@ -58,25 +59,79 @@ class _EditTransactionSheetState extends State<EditTransactionSheet> {
           const SnackBar(content: Text('Add at least one item')));
       return;
     }
+    final items = [
+      for (final line in valid)
+        {
+          'item_name': line.itemName.trim(),
+          'quantity': line.quantity,
+          'price': line.price,
+          'subtotal': line.quantity * line.price,
+        }
+    ];
+
+    // Changing the total below the amount already collected used to silently
+    // discard money. Keep the payment intact, but warn and offer a full undo.
+    final excess = await DatabaseHelper.instance.editTransactionItemsPreview(
+        widget.transaction.id, items);
+    if (excess > 0) {
+      if (!mounted) return;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Receipt total is lower than the amount paid'),
+          content: Text(
+              '${formatCurrency(excess)} was already collected on '
+              'this receipt. It will be kept as an overpayment, so no money is '
+              'lost. Continue?'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Continue')),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+    }
+    if (!mounted) return;
+
     setState(() => _saving = true);
     final provider = context.read<TransactionsProvider>();
     final messenger = ScaffoldMessenger.of(context);
-    await provider.editTransactionItems(
+    final snapshot = await DatabaseHelper.instance
+        .snapshotTransaction(widget.transaction.id);
+    final success = await provider.editTransactionItems(
       widget.transaction.id,
-      [
-        for (final line in valid)
-          {
-            'item_name': line.itemName.trim(),
-            'quantity': line.quantity,
-            'price': line.price,
-            'subtotal': line.quantity * line.price,
-          }
-      ],
+      items,
     );
     if (!mounted) return;
     setState(() => _saving = false);
+    if (!success) {
+      showAutoDismissSnackBar(messenger,
+          message: 'Could not update the receipt. Please try again.');
+      return;
+    }
     Navigator.pop(context);
-    showAutoDismissSnackBar(messenger, message: 'Receipt updated');
+    showAutoDismissSnackBar(
+      messenger,
+      message: 'Receipt updated',
+      action: snapshot == null
+          ? null
+          : SnackBarAction(
+              label: 'Undo',
+              onPressed: () async {
+                messenger.clearSnackBars();
+                final restored =
+                    await provider.restoreTransactionSnapshot(snapshot);
+                if (!restored) {
+                  showAutoDismissSnackBar(messenger,
+                      message: 'Undo failed. Please try again.');
+                }
+              },
+            ),
+    );
   }
 
   @override
@@ -104,6 +159,7 @@ class _EditTransactionSheetState extends State<EditTransactionSheet> {
                 ),
                 IconButton(
                   icon: const Icon(Icons.close),
+                  tooltip: 'Close',
                   onPressed: () => Navigator.pop(context),
                 ),
               ],

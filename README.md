@@ -2,15 +2,15 @@
 
 > **Track debts. Never lose a notebook again.** — Offline-first, no internet, no account.
 
-[![Version](https://img.shields.io/badge/version-2.16.0%2B1-teal)](https://github.com/jjjardev/talako/releases/tag/v2.16.0)
+[![Version](https://img.shields.io/badge/version-2.17.0%2B1-teal)](https://github.com/jjjardev/talako/releases/tag/v2.17.0)
 [![Schema](https://img.shields.io/badge/schema-v8-blue)](https://github.com/jjjardev/talako/blob/main/lib/database/database_helper.dart)
-[![Tests](https://img.shields.io/badge/tests-58%20passed-brightgreen)](https://github.com/jjjardev/talako/actions)
+[![Tests](https://img.shields.io/badge/tests-62%20passed-brightgreen)](https://github.com/jjjardev/talako/actions)
 [![License](https://img.shields.io/badge/license-Apache%202.0-lightgrey)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Android%205.0%2B-green)]()
 
 **TalaKo** is an **offline-first** Android app for small store owners who sell on credit. No internet needed. No account required. Your data stays on your phone.
 
-[📥 Download Latest APK (v2.16.0)](https://github.com/jjjardev/talako/releases/tag/v2.16.0) • [📖 Full Documentation](DOCUMENTATION.md) • [📋 Changelog](DOCUMENTATION.md#15-changelog-summary) • [💡 Pitch Guide](PITCH.md)
+[📥 Download Latest APK (v2.17.0)](https://github.com/jjjardev/talako/releases/tag/v2.17.0) • [📖 Full Documentation](DOCUMENTATION.md) • [📋 Changelog](DOCUMENTATION.md#15-changelog-summary) • [💡 Pitch Guide](PITCH.md)
 
 ---
 
@@ -88,10 +88,10 @@ Any micro-business extending credit where a paper notebook is the current system
 | **Framework** | Flutter 3.x (Dart `^3.11.5`) |
 | **Database** | SQLite (`sqflite`), **schema v8** (`migrations v1→v8`) |
 | **State** | `Provider` (`ChangeNotifier`) — `CustomersProvider`, `TransactionsProvider`, `InventoryProvider`, `ThemeProvider` |
-| **APK size** | **~58 MB** (measured `v2.16.0` `assembleRelease`) |
+| **APK size** | **~58 MB** (measured `v2.17.0` `assembleRelease`) |
 | **Min SDK** | Android 7.0 (API 24, verified from packaged APK) |
 | **Internet** | **Not required** — no `INTERNET` permission |
-| **Tests** | **58** automated (`database` 32 · `inventory` 13 · `migration` 2 · `money` 4 · `format` 4 · `snackbars` 3) |
+| **Tests** | **62** automated (database, inventory, migrations, money, formatting, snackbars, widget flows) |
 | **License** | Apache 2.0 |
 
 ---
@@ -159,11 +159,23 @@ test/
 
 ```bash
 flutter pub get
-flutter test        # 58 tests
+flutter test        # 62 tests
 flutter build apk --release
 ```
 
+Release builds are **not** debug-signed. Supply a keystore via environment
+variables (`TALAKO_RELEASE_KEYSTORE`, `TALAKO_RELEASE_KEYSTORE_PASSWORD`,
+`TALAKO_RELEASE_KEY_ALIAS`, `TALAKO_RELEASE_KEY_PASSWORD`); without one the
+release build intentionally fails rather than shipping a debug-signed APK.
+
 APK output: `build/app/outputs/flutter-apk/app-release.apk` (~58 MB)
+
+To build the side-by-side demo flavor (separate package `com.talako.app.demo`,
+seeded local data, own database):
+
+```bash
+flutter build apk --release --flavor demo -t lib/main_demo.dart
+```
 
 ---
 

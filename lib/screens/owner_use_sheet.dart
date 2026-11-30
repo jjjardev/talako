@@ -87,7 +87,11 @@ class _OwnerUseSheetState extends State<OwnerUseSheet> {
                 child: Text('Personal use',
                     style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
               ),
-              IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
+              IconButton(
+                icon: const Icon(Icons.close),
+                tooltip: 'Close',
+                onPressed: () => Navigator.pop(context),
+              ),
             ],
           ),
           const SizedBox(height: 4),

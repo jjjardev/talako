@@ -75,6 +75,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     );
   }
 
+  /// Shows the confirmation only. The caller performs the delete exactly once.
   Future<bool> _confirmDelete(ActiveTransaction t) async {
     HapticFeedback.mediumImpact();
     final confirmed = await showDialog<bool>(
@@ -94,27 +95,39 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
         ],
       ),
     );
-    if (confirmed != true || !mounted) return false;
+    return confirmed == true;
+  }
+
+  /// Deletes the receipt once (after confirmation) and offers a snapshot Undo.
+  Future<void> _deleteReceipt(ActiveTransaction t) async {
     final provider = context.read<TransactionsProvider>();
     final snapshot = await provider.deleteTransactionWithSnapshot(t.id);
-    if (!mounted) return false;
+    if (!mounted) return;
     await _load();
-    if (snapshot != null && mounted) {
-      final messenger = ScaffoldMessenger.of(context);
-      showAutoDismissSnackBar(
-        messenger,
-        message: 'Receipt deleted',
-        action: SnackBarAction(
-          label: 'Undo',
-          onPressed: () async {
-            messenger.clearSnackBars();
-            await provider.restoreTransactionSnapshot(snapshot);
-            if (mounted) await _load();
-          },
-        ),
-      );
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    if (snapshot == null) {
+      showAutoDismissSnackBar(messenger,
+          message: 'Could not delete the receipt. Please try again.');
+      return;
     }
-    return true;
+    showAutoDismissSnackBar(
+      messenger,
+      message: 'Receipt deleted',
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () async {
+          messenger.clearSnackBars();
+          final restored = await provider.restoreTransactionSnapshot(snapshot);
+          if (!restored) {
+            showAutoDismissSnackBar(messenger,
+                message: 'Undo failed. Please try again.');
+          } else if (mounted) {
+            await _load();
+          }
+        },
+      ),
+    );
   }
 
   Future<void> _showTransactionActions(ActiveTransaction t) async {
@@ -127,16 +140,17 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            ListTile(
-              leading: Icon(t.transcribedToBook
-                  ? Icons.menu_book
-                  : Icons.menu_book_outlined,
-                  color: Colors.teal),
-              title: Text(t.transcribedToBook
-                  ? 'Untranscribe'
-                  : 'Mark transcribed to book'),
-              onTap: () => Navigator.pop(ctx, 'toggle'),
-            ),
+            if (!t.isOwnerConsumption)
+              ListTile(
+                leading: Icon(t.transcribedToBook
+                    ? Icons.menu_book
+                    : Icons.menu_book_outlined,
+                    color: Colors.teal),
+                title: Text(t.transcribedToBook
+                    ? 'Untranscribe'
+                    : 'Mark transcribed to book'),
+                onTap: () => Navigator.pop(ctx, 'toggle'),
+              ),
             ListTile(
               leading: const Icon(Icons.edit_outlined),
               title: const Text('Edit receipt'),
@@ -162,14 +176,17 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
       return;
     }
     final wasTranscribed = t.transcribedToBook;
-    if (wasTranscribed) {
-      await provider.unmarkTranscribed(t.id);
-    } else {
-      await provider.markTranscribed(t.id);
-    }
+    final success = wasTranscribed
+        ? await provider.unmarkTranscribed(t.id)
+        : await provider.markTranscribed(t.id);
     await _load();
     if (!mounted) return;
     final messenger = ScaffoldMessenger.of(context);
+    if (!success) {
+      showAutoDismissSnackBar(messenger,
+          message: 'Transcription could not be updated. Please try again.');
+      return;
+    }
     showAutoDismissSnackBar(
       messenger,
       message: wasTranscribed
@@ -179,12 +196,21 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
         label: 'Undo',
         onPressed: () async {
           messenger.clearSnackBars();
-          if (wasTranscribed) {
-            await provider.markTranscribed(t.id);
-          } else {
-            await provider.unmarkTranscribed(t.id);
+          final current = await provider.isTranscribed(t.id);
+          if (current == null || current != !wasTranscribed) {
+            showAutoDismissSnackBar(messenger,
+                message: 'Receipt changed — undo unavailable.');
+            return;
           }
-          if (mounted) await _load();
+          final ok = wasTranscribed
+              ? await provider.markTranscribed(t.id)
+              : await provider.unmarkTranscribed(t.id);
+          if (!ok) {
+            showAutoDismissSnackBar(messenger,
+                message: 'Undo failed. Please try again.');
+          } else if (mounted) {
+            await _load();
+          }
         },
       ),
     );
@@ -286,11 +312,15 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                             child: const Icon(Icons.delete, color: Colors.white),
                           ),
                           confirmDismiss: (_) => _confirmDelete(t),
-                          onDismissed: (_) {},
+                          onDismissed: (_) => _deleteReceipt(t),
                         child: _ReceiptTile(
                           t: t,
                           onChanged: _load,
-                          onDelete: _confirmDelete,
+                          onDelete: (receipt) async {
+                            if (await _confirmDelete(receipt)) {
+                              await _deleteReceipt(receipt);
+                            }
+                          },
                           onLongPress: () => _showTransactionActions(t),
                         ),
                         ),
@@ -304,7 +334,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
 class _ReceiptTile extends StatelessWidget {
   final ActiveTransaction t;
   final VoidCallback onChanged;
-  final Future<bool> Function(ActiveTransaction) onDelete;
+  final Future<void> Function(ActiveTransaction) onDelete;
   final VoidCallback onLongPress;
 
   const _ReceiptTile({
@@ -371,20 +401,16 @@ class _ReceiptTile extends StatelessWidget {
                     ],
                   ),
                 ),
-                SizedBox(
-                  height: 28,
-                  width: 28,
-                  child: IconButton(
-                    tooltip: 'Delete receipt',
-                    padding: EdgeInsets.zero,
-                    iconSize: 16,
-                    style: IconButton.styleFrom(
-                        foregroundColor: Colors.red.shade400),
-                    icon: const Icon(Icons.delete_outline),
-                    onPressed: () async {
-                      await onDelete(t);
-                    },
-                  ),
+                IconButton(
+                  tooltip: 'Delete receipt',
+                  constraints:
+                      const BoxConstraints(minWidth: 48, minHeight: 48),
+                  style: IconButton.styleFrom(
+                      foregroundColor: Colors.red.shade400),
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: () async {
+                    await onDelete(t);
+                  },
                 ),
               ],
             ),

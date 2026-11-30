@@ -321,26 +321,54 @@ class DatabaseHelper {
     try {
       final source = File(db.path);
       if (!await source.exists()) return;
+
+      // The database runs in WAL mode: committed rows may still live in the
+      // -wal sidecar. Fold them into the main file before copying so the safety
+      // copy is complete, then validate the copy before trusting it.
+      try {
+        await db.execute('PRAGMA wal_checkpoint(TRUNCATE)');
+      } catch (e, s) {
+        logError('pre-v$targetVersion-checkpoint', e, s);
+      }
       final stamp = DateTime.now().millisecondsSinceEpoch;
       final target = '${db.path}.pre_v${targetVersion}_$stamp.db';
       await source.copy(target);
-      logInfo('Pre-v$targetVersion backup written to $target');
+      await _validateDatabaseCopy(target);
+      logInfo('Pre-v$targetVersion backup written and verified: $target');
     } catch (e, s) {
       logError('pre-v$targetVersion-backup', e, s);
       rethrow;
     }
   }
 
+  /// Verifies a database copy in isolation without touching the live database.
+  Future<void> _validateDatabaseCopy(String path) async {
+    Database? probe;
+    try {
+      probe = await openDatabase(path,
+          readOnly: true, singleInstance: false);
+      final check = await probe.rawQuery('PRAGMA integrity_check');
+      if (check.isEmpty ||
+          check.first.values.first.toString().toLowerCase() != 'ok') {
+        throw Exception('Pre-migration backup failed integrity check');
+      }
+    } finally {
+      await probe?.close();
+    }
+  }
+
   Future<void> _migrateToV8(Database db) async {
     await _backupBeforeVersion(db, 8);
-    await _ensureColumn(
-        db, 'transactions', 'transcribed_to_book', 'INTEGER NOT NULL DEFAULT 0');
-    await _ensureColumn(db, 'transactions', 'transcribed_at', 'TEXT');
-    await _createIndexes(db);
-    final check = await db.rawQuery('PRAGMA integrity_check');
-    if (check.isEmpty || check.first.values.first != 'ok') {
-      throw Exception('Migration integrity check failed: $check');
-    }
+    await db.transaction((txn) async {
+      await _ensureColumn(
+          txn, 'transactions', 'transcribed_to_book', 'INTEGER NOT NULL DEFAULT 0');
+      await _ensureColumn(txn, 'transactions', 'transcribed_at', 'TEXT');
+      await _createIndexes(txn);
+      final check = await txn.rawQuery('PRAGMA integrity_check');
+      if (check.isEmpty || check.first.values.first != 'ok') {
+        throw Exception('Migration integrity check failed: $check');
+      }
+    });
   }
 
   Future<void> _migrateToV7(Database db) async {
@@ -428,6 +456,24 @@ class DatabaseHelper {
         )
     ''');
 
+    // Legacy v1→v2 rows could store a subtotal that disagrees with
+    // quantity × price. Reconcile the receipt total to the sum of its lines so
+    // that a later edit cannot silently change the debt by an unrelated amount.
+    await db.execute('''
+      UPDATE transactions_v7 SET total_amount = COALESCE((
+        SELECT SUM(subtotal) FROM transaction_items_v7
+        WHERE transaction_id = transactions_v7.id
+      ), total_amount)
+      WHERE total_amount != COALESCE((
+        SELECT SUM(subtotal) FROM transaction_items_v7
+        WHERE transaction_id = transactions_v7.id
+      ), total_amount)
+    ''');
+    await db.execute('''
+      UPDATE transactions_v7 SET status =
+        CASE WHEN paid_amount >= total_amount THEN 'PAID' ELSE 'ACTIVE' END
+    ''');
+
     await db.execute('DROP TABLE IF EXISTS transaction_items');
     await db.execute('DROP TABLE IF EXISTS spoilage_log');
     await db.execute('DROP TABLE IF EXISTS transactions');
@@ -449,7 +495,7 @@ class DatabaseHelper {
     }
   }
 
-  Future<void> _createIndexes(Database db) async {
+  Future<void> _createIndexes(DatabaseExecutor db) async {
     await db.execute(
         'CREATE INDEX IF NOT EXISTS idx_txn_date ON transactions(date)');
     await db.execute(
@@ -468,7 +514,7 @@ class DatabaseHelper {
   }
 
   Future<void> _ensureColumn(
-      Database db, String table, String name, String definition) async {
+      DatabaseExecutor db, String table, String name, String definition) async {
     final cols = await db.rawQuery('PRAGMA table_info($table)');
     if (!cols.any((c) => c['name'] == name)) {
       await db.execute('ALTER TABLE $table ADD COLUMN $name $definition');
@@ -834,7 +880,7 @@ class DatabaseHelper {
       FROM transactions t
       LEFT JOIN customers c ON c.id = t.customer_id
       WHERE t.transcribed_to_book = 1
-        AND t.is_owner_consumption = 0 AND t.is_cash_sale = 0
+        AND t.is_owner_consumption = 0
       ORDER BY t.date DESC
     ''');
   }
@@ -844,7 +890,7 @@ class DatabaseHelper {
     final rows = await db.rawQuery('''
       SELECT COUNT(*) AS cnt FROM transactions
       WHERE transcribed_to_book = 1
-        AND is_owner_consumption = 0 AND is_cash_sale = 0
+        AND is_owner_consumption = 0
     ''');
     return (rows.first['cnt'] as num).toInt();
   }
@@ -858,7 +904,7 @@ class DatabaseHelper {
         'transcribed_at': DateTime.now().toIso8601String(),
       },
       where:
-          'id = ? AND transcribed_to_book = 0 AND is_owner_consumption = 0 AND is_cash_sale = 0',
+          'id = ? AND transcribed_to_book = 0 AND is_owner_consumption = 0',
       whereArgs: [transactionId],
     );
     if (changed == 0) {
@@ -873,13 +919,33 @@ class DatabaseHelper {
       'transactions',
       {'transcribed_to_book': 0, 'transcribed_at': null},
       where:
-          'id = ? AND transcribed_to_book = 1 AND is_owner_consumption = 0 AND is_cash_sale = 0',
+          'id = ? AND transcribed_to_book = 1 AND is_owner_consumption = 0',
       whereArgs: [transactionId],
     );
     if (changed == 0) {
       logInfo('unmarkTranscribed no-op for transaction $transactionId');
     }
     return changed;
+  }
+
+  /// Returns the amount of previously collected money that no longer fits
+  /// under the new receipt total. The paid amount itself is preserved (an
+  /// explicit overpayment) so no collected money is silently destroyed; the
+  /// caller surfaces this value in a confirmation dialog and offers an Undo.
+  Future<int> editTransactionItemsPreview(
+      int transactionId, List<Map<String, dynamic>> items) async {
+    final db = await database;
+    var total = 0;
+    for (final item in items) {
+      total += (item['subtotal'] as num).toInt();
+    }
+    final row = await db.query('transactions',
+        columns: ['paid_amount', 'total_amount'],
+        where: 'id = ?', whereArgs: [transactionId]);
+    if (row.isEmpty) return 0;
+    final paid = (row.first['paid_amount'] as num).toInt();
+    final excess = paid - total;
+    return excess > 0 ? excess : 0;
   }
 
   Future<void> editTransactionItems(
@@ -893,8 +959,8 @@ class DatabaseHelper {
       final row = await txn.query('transactions',
           where: 'id = ?', whereArgs: [transactionId]);
       if (row.isEmpty) return;
-      final paid = clampMinor(
-          (row.first['paid_amount'] as num).toInt(), 0, total);
+      // Preserve collected money: an overpayment is better than silent loss.
+      final paid = (row.first['paid_amount'] as num).toInt();
       await txn.update(
         'transactions',
         {
@@ -989,8 +1055,16 @@ class DatabaseHelper {
     );
   }
 
-  Future<List<Map<String, dynamic>>> getGroupedOpenTransactions() async {
+  Future<List<Map<String, dynamic>>> getGroupedOpenTransactions(
+      {bool? transcribedToBook}) async {
     final db = await database;
+    String where = '''WHERE t.paid_amount < t.total_amount
+        AND t.is_owner_consumption = 0 AND t.is_cash_sale = 0''';
+    final args = <dynamic>[];
+    if (transcribedToBook != null) {
+      where += ' AND t.transcribed_to_book = ?';
+      args.add(transcribedToBook ? 1 : 0);
+    }
     return await db.rawQuery('''
       SELECT c.id as customer_id, c.name as customer_name,
         SUM(t.total_amount) as total_amount,
@@ -1000,11 +1074,10 @@ class DatabaseHelper {
         MAX(t.date) as latest_date
       FROM transactions t
       INNER JOIN customers c ON c.id = t.customer_id
-      WHERE t.paid_amount < t.total_amount
-        AND t.is_owner_consumption = 0 AND t.is_cash_sale = 0
+      $where
       GROUP BY c.id
       ORDER BY MIN(t.date) ASC
-    ''');
+    ''', args);
   }
 
   Future<List<Map<String, dynamic>>> getGroupedActiveTransactions(
@@ -1313,6 +1386,11 @@ class DatabaseHelper {
     return data;
   }
 
+  /// Computes the canonical backup checksum. Public so backup tooling and
+  /// tests can construct valid current-format payloads.
+  static String computeBackupChecksum(Map<String, dynamic> data) =>
+      DatabaseHelper.instance._checksumOf(data);
+
   String _checksumOf(Map<String, dynamic> data) {
     final canonical = jsonEncode({
       'app': data['app'],
@@ -1337,6 +1415,11 @@ class DatabaseHelper {
     if (version > schemaVersion) {
       throw Exception('Backup is from a newer version of TalaKo');
     }
+    // Legacy Sari v1 files use major-unit money; a modern "Sari" file would be
+    // silently misread as minor units. Only accept the alias for legacy files.
+    if (appName == 'Sari' && version >= 7) {
+      throw Exception('Legacy Sari backups must use a pre-v7 format');
+    }
     if (!data.containsKey('transactions') &&
         !data.containsKey('credits') &&
         !data.containsKey('transaction_items')) {
@@ -1344,6 +1427,13 @@ class DatabaseHelper {
     }
 
     final counts = data['record_counts'];
+    final checksum = data['checksum'];
+    // Current-format (v8) backups are always checksummed. Older hand-made or
+    // legacy payloads remain importable for backward compatibility, but a
+    // modern-format file without validation must not wipe the live database.
+    if (version >= schemaVersion && (counts is! Map || checksum is! String)) {
+      throw Exception('Backup is missing record counts or checksum');
+    }
     if (counts is Map) {
       for (final table in _backupTables) {
         if (counts.containsKey(table) && data[table] is List) {
@@ -1353,9 +1443,8 @@ class DatabaseHelper {
         }
       }
     }
-    if (data['checksum'] is String && counts is Map) {
-      final expected = data['checksum'] as String;
-      if (_checksumOf(data) != expected) {
+    if (checksum is String && counts is Map) {
+      if (_checksumOf(data) != checksum) {
         throw Exception('Backup checksum mismatch');
       }
     }
@@ -1487,6 +1576,19 @@ class DatabaseHelper {
     final paid = (map['paid_amount'] as num?) ?? 0;
     final totalMinor = legacyUnits ? majorToMinor(total) : total.toInt();
     final paidMinor = legacyUnits ? majorToMinor(paid) : paid.toInt();
+
+    // T1/T2: the transcription flag is strictly boolean and the timestamp is
+    // present only when the flag is set. Reject corrupt values rather than
+    // storing a row that no Active/Transcribed query can ever return.
+    final flag = (map['transcribed_to_book'] as num? ?? 0).toInt();
+    if (flag != 0 && flag != 1) {
+      throw Exception('Invalid transcribed_to_book value in backup: $flag');
+    }
+    final rawAt = map['transcribed_at'] as String?;
+    final transcribedAt = flag == 1 ? (rawAt ?? DateTime.now().toIso8601String()) : null;
+    if (transcribedAt != null && DateTime.tryParse(transcribedAt) == null) {
+      throw Exception('Invalid transcribed_at timestamp in backup');
+    }
     return {
       if (map['id'] != null) 'id': map['id'],
       'customer_id': map['customer_id'],
@@ -1496,9 +1598,8 @@ class DatabaseHelper {
       'status': paidMinor >= totalMinor ? 'PAID' : 'ACTIVE',
       'is_owner_consumption': (map['is_owner_consumption'] as num? ?? 0).toInt(),
       'is_cash_sale': (map['is_cash_sale'] as num? ?? 0).toInt(),
-      'transcribed_to_book':
-          (map['transcribed_to_book'] as num? ?? 0).toInt(),
-      'transcribed_at': map['transcribed_at'],
+      'transcribed_to_book': flag,
+      'transcribed_at': transcribedAt,
     };
   }
 

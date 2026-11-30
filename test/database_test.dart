@@ -313,7 +313,8 @@ void main() {
       expect(row['transcribed_at'], isNull);
     });
 
-    test('editing items clears transcription and clamps paid', () async {
+    test('editing items clears transcription and preserves collected money',
+        () async {
       final db = DatabaseHelper.instance;
       final customerId =
           await db.insertCustomer(Customer(name: 'Edit Book Customer'));
@@ -323,16 +324,20 @@ void main() {
       await db.updateTransactionPayment(txnId, 4000);
       await db.markTranscribed(txnId);
 
-      await db.editTransactionItems(txnId, [
+      final edited = [
         {'item_name': 'Edit Item', 'quantity': 1, 'price': 3000, 'subtotal': 3000},
-      ]);
+      ];
+      // The preview reports the overpayment so the UI can warn before saving.
+      expect(await db.editTransactionItemsPreview(txnId, edited), 1000);
+      await db.editTransactionItems(txnId, edited);
       final row = (await (await db.database)
               .query('transactions', where: 'id = ?', whereArgs: [txnId]))
           .first;
       expect(row['transcribed_to_book'], 0);
       expect(row['transcribed_at'], isNull);
       expect((row['total_amount'] as num).toInt(), 3000);
-      expect((row['paid_amount'] as num).toInt(), 3000);
+      // Collected money is never silently destroyed.
+      expect((row['paid_amount'] as num).toInt(), 4000);
       expect(row['status'], 'PAID');
     });
 
@@ -360,7 +365,7 @@ void main() {
 
     test('customer sorting and LIKE escaping', () async {
       final db = DatabaseHelper.instance;
-      await db.importBackup({
+      final payload = <String, dynamic>{
         'app': 'TalaKo',
         'version': 8,
         'items': [
@@ -376,7 +381,14 @@ void main() {
         'transactions': [],
         'transaction_items': [],
         'spoilage_log': [],
-      });
+      };
+      payload['record_counts'] = {
+        for (final table in const ['items', 'customers', 'transactions',
+            'transaction_items', 'spoilage_log'])
+        table: (payload[table] as List).length,
+      };
+      payload['checksum'] = DatabaseHelper.computeBackupChecksum(payload);
+      await db.importBackup(payload);
       final customers = await db.getAllCustomers();
       expect(customers.indexWhere((c) => c.name == 'apple'),
           lessThan(customers.indexWhere((c) => c.name == 'Zebra')));
@@ -441,7 +453,8 @@ void main() {
           reason: 'paid transcribed rows must be untranscribable');
     });
 
-    test('transcription guards reject owner-use and cash-sale rows', () async {
+    test('owner-use rows reject transcription; cash sales may be transcribed',
+        () async {
       final db = DatabaseHelper.instance;
       final ownerId = await db.insertTransactionWithItems(
         null,
@@ -457,14 +470,18 @@ void main() {
         ],
         isCashSale: true,
       );
+      // T5: owner consumption is not a book debt.
       expect(await db.markTranscribed(ownerId), 0);
-      expect(await db.markTranscribed(cashId), 0);
-      for (final id in [ownerId, cashId]) {
-        final row = (await (await db.database)
-                .query('transactions', where: 'id = ?', whereArgs: [id]))
-            .first;
-        expect(row['transcribed_to_book'], 0);
-      }
+      // T4: transcription is orthogonal to the cash-sale flag.
+      expect(await db.markTranscribed(cashId), 1);
+      expect((await db.getTranscribedTransactions())
+          .any((r) => r['id'] == cashId), isTrue);
+      expect(await db.unmarkTranscribed(ownerId), 0);
+      expect(await db.unmarkTranscribed(cashId), 1);
+      final ownerRow = (await (await db.database)
+              .query('transactions', where: 'id = ?', whereArgs: [ownerId]))
+          .first;
+      expect(ownerRow['transcribed_to_book'], 0);
     });
 
     test('orphan credit insert throws and zero-price rows are allowed',
@@ -496,7 +513,7 @@ void main() {
       expect(lines.single.price, 0);
     });
 
-    test('grouped remaining includes transcribed while count is filtered',
+    test('grouped Active count and money agree; detail still includes book debt',
         () async {
       final db = DatabaseHelper.instance;
       final provider = TransactionsProvider();
@@ -515,7 +532,9 @@ void main() {
       await provider.loadGroupedTransactions();
       final group = provider.groupedCustomers
           .firstWhere((g) => g.customerId == customerId);
-      expect(group.remaining, 1000);
+      // Active grouped view excludes transcribed rows in both the count and
+      // the money, so the tile is internally consistent.
+      expect(group.remaining, 600);
       expect(group.transactionCount, 1);
 
       final detail =
@@ -654,7 +673,7 @@ void main() {
       expect((exported['items'] as List).any((i) =>
           (i as Map)['price'] == 2000), isTrue);
 
-      await db.importBackup({
+      final emptyBackup = <String, dynamic>{
         'app': 'TalaKo',
         'version': 8,
         'items': [],
@@ -662,7 +681,14 @@ void main() {
         'transactions': [],
         'transaction_items': [],
         'spoilage_log': [],
-      });
+      };
+      emptyBackup['record_counts'] = {
+        for (final table in const ['items', 'customers', 'transactions',
+            'transaction_items', 'spoilage_log'])
+        table: 0,
+      };
+      emptyBackup['checksum'] = DatabaseHelper.computeBackupChecksum(emptyBackup);
+      await db.importBackup(emptyBackup);
       expect(await (await db.database).query('transactions'), isEmpty);
 
       await db.importBackup(exported);
@@ -767,6 +793,41 @@ void main() {
       );
       final afterTxn = await (await db.database).query('transactions');
       expect(afterTxn.length, beforeTxn.length);
+    });
+
+    test('import rejects invalid transcription flag and unchecksummed v8',
+        () async {
+      final db = DatabaseHelper.instance;
+      final base = <String, dynamic>{
+        'app': 'TalaKo',
+        'version': 8,
+        'items': [],
+        'customers': [],
+        'transactions': [
+          {
+            'id': 9901,
+            'customer_id': null,
+            'date': '2026-01-01T00:00:00',
+            'total_amount': 100,
+            'paid_amount': 0,
+            'transcribed_to_book': 7,
+          }
+        ],
+        'transaction_items': [],
+        'spoilage_log': [],
+      };
+      base['record_counts'] = {
+        for (final t in const ['items', 'customers', 'transactions',
+            'transaction_items', 'spoilage_log'])
+        t: (base[t] as List).length,
+      };
+      base['checksum'] = DatabaseHelper.computeBackupChecksum(base);
+      expect(() => db.importBackup(base), throwsA(isA<Exception>()));
+
+      final noChecksum = Map<String, dynamic>.from(base)
+        ..remove('checksum')
+        ..['transactions'] = [];
+      expect(() => db.importBackup(noChecksum), throwsA(isA<Exception>()));
     });
 
     test('import rejects ledger-less junk before wiping', () async {

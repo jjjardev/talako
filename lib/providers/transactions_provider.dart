@@ -37,6 +37,8 @@ class ActiveTransaction {
   final List<TransactionItemLine> items;
   final bool transcribedToBook;
   final String? transcribedAt;
+  final bool isOwnerConsumption;
+  final bool isCashSale;
 
   ActiveTransaction({
     required this.id,
@@ -48,6 +50,8 @@ class ActiveTransaction {
     this.items = const [],
     this.transcribedToBook = false,
     this.transcribedAt,
+    this.isOwnerConsumption = false,
+    this.isCashSale = false,
   });
 
   int get remaining => totalAmount - paidAmount;
@@ -99,6 +103,8 @@ class TransactionsProvider extends ChangeNotifier {
   int _totalOutstandingAll = 0;
   int _totalOverdueAll = 0;
   int _overdueCountAll = 0;
+  bool _isLoading = false;
+  String? _error;
 
   TransactionsProvider() {
     SharedPreferences.getInstance().then((p) {
@@ -119,6 +125,11 @@ class TransactionsProvider extends ChangeNotifier {
   int get totalOutstandingAll => _totalOutstandingAll;
   int get totalOverdueAll => _totalOverdueAll;
   int get overdueCountAll => _overdueCountAll;
+  bool get isLoading => _isLoading;
+  String? get error => _error;
+
+  /// Public reload entry point used by pull-to-refresh and retry buttons.
+  Future<void> reload() => loadActiveTransactions();
 
   Future<void> setFilter(CreditBookFilter filter) async {
     if (_filter == filter) return;
@@ -200,11 +211,16 @@ class TransactionsProvider extends ChangeNotifier {
         items: itemsByTxn[r['id']] ?? const [],
         transcribedToBook: (r['transcribed_to_book'] as num? ?? 0) == 1,
         transcribedAt: r['transcribed_at'] as String?,
+        isOwnerConsumption: (r['is_owner_consumption'] as num? ?? 0) == 1,
+        isCashSale: (r['is_cash_sale'] as num? ?? 0) == 1,
       );
     }).toList();
   }
 
   Future<void> loadActiveTransactions() async {
+    _isLoading = true;
+    _error = null;
+    notifyListeners();
     try {
       final transcribedFlag = switch (_filter) {
         CreditBookFilter.active => false,
@@ -232,6 +248,9 @@ class TransactionsProvider extends ChangeNotifier {
       logError('load-active-transactions', e, s);
       _activeTransactions = [];
       _transcribedTransactions = [];
+      _error = 'Please check the app data and try again.';
+    } finally {
+      _isLoading = false;
     }
     notifyListeners();
   }
@@ -253,31 +272,23 @@ class TransactionsProvider extends ChangeNotifier {
       if (_filter == CreditBookFilter.transcribed) {
         _groupedCustomers = [];
       } else {
-        final rows = await _db.getGroupedOpenTransactions();
-        final activeCounts = <int, int>{};
-        for (final t in _activeTransactions) {
-          activeCounts[t.customerId] = (activeCounts[t.customerId] ?? 0) + 1;
-        }
-        _groupedCustomers = rows
-            .where((r) {
-              if (_filter == CreditBookFilter.allOpen) return true;
-              return activeCounts.containsKey(r['customer_id'] as int);
-            })
-            .map((r) {
-              final customerId = r['customer_id'] as int;
-              return GroupedCustomer(
-                customerId: customerId,
-                customerName: r['customer_name'] as String,
-                totalAmount: (r['total_amount'] as num).toInt(),
-                paidAmount: (r['paid_amount'] as num).toInt(),
-                transactionCount: _filter == CreditBookFilter.allOpen
-                    ? (r['transaction_count'] as int)
-                    : (activeCounts[customerId] ?? 0),
-                oldestDate: r['oldest_date'] as String,
-                latestDate: r['latest_date'] as String,
-              );
-            })
-            .toList();
+        // Filter sums and counts with the same predicate so a grouped tile's
+        // receipt count always matches the money it displays.
+        final transcribedFlag =
+            _filter == CreditBookFilter.active ? false : null;
+        final rows = await _db.getGroupedOpenTransactions(
+            transcribedToBook: transcribedFlag);
+        _groupedCustomers = rows.map((r) {
+          return GroupedCustomer(
+            customerId: r['customer_id'] as int,
+            customerName: r['customer_name'] as String,
+            totalAmount: (r['total_amount'] as num).toInt(),
+            paidAmount: (r['paid_amount'] as num).toInt(),
+            transactionCount: (r['transaction_count'] as num).toInt(),
+            oldestDate: r['oldest_date'] as String,
+            latestDate: r['latest_date'] as String,
+          );
+        }).toList();
       }
     } catch (e, s) {
       logError('load-grouped-transactions', e, s);
@@ -318,47 +329,62 @@ class TransactionsProvider extends ChangeNotifier {
     return txnId;
   }
 
-  Future<void> markTranscribed(int transactionId) async {
+  /// All mutations return whether the write actually succeeded. Callers must
+  /// gate success snackbars and Undo actions on this result so a failed or
+  /// rejected write is never reported as a success.
+  Future<bool> markTranscribed(int transactionId) async {
     try {
-      await _db.markTranscribed(transactionId);
+      final changed = await _db.markTranscribed(transactionId);
+      if (changed == 0) return false;
+      await _refreshAfterMutation();
+      return true;
     } catch (e, s) {
       logError('mark-transcribed', e, s);
+      return false;
     }
-    await _refreshAfterMutation();
   }
 
-  Future<void> unmarkTranscribed(int transactionId) async {
+  Future<bool> unmarkTranscribed(int transactionId) async {
     try {
-      await _db.unmarkTranscribed(transactionId);
+      final changed = await _db.unmarkTranscribed(transactionId);
+      if (changed == 0) return false;
+      await _refreshAfterMutation();
+      return true;
     } catch (e, s) {
       logError('unmark-transcribed', e, s);
+      return false;
     }
-    await _refreshAfterMutation();
   }
 
-  Future<void> editTransactionItems(
+  Future<bool> editTransactionItems(
       int transactionId, List<Map<String, dynamic>> items) async {
     try {
       await _db.editTransactionItems(transactionId, items);
+      await _refreshAfterMutation();
+      return true;
     } catch (e, s) {
       logError('edit-transaction', e, s);
+      return false;
     }
-    await _refreshAfterMutation();
   }
 
-  Future<void> processPayment(int transactionId, int amount) async {
+  Future<bool> processPayment(int transactionId, int amount) async {
     try {
-      await _db.updateTransactionPayment(transactionId, amount);
+      final changed = await _db.updateTransactionPayment(transactionId, amount);
+      if (changed == 0) return false;
+      await _refreshAfterMutation();
+      return true;
     } catch (e, s) {
       logError('process-payment', e, s);
+      return false;
     }
-    await _refreshAfterMutation();
   }
 
   Future<Map<String, dynamic>?> deleteTransactionWithSnapshot(
       int transactionId) async {
     try {
       final snapshot = await _db.snapshotTransaction(transactionId);
+      if (snapshot == null) return null;
       await _db.deleteTransaction(transactionId);
       await _refreshAfterMutation();
       return snapshot;
@@ -368,23 +394,28 @@ class TransactionsProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> restoreTransactionSnapshot(
+  Future<bool> restoreTransactionSnapshot(
       Map<String, dynamic> snapshot) async {
     try {
       await _db.restoreTransactionSnapshot(snapshot);
+      await _refreshAfterMutation();
+      return true;
     } catch (e, s) {
       logError('restore-transaction', e, s);
+      return false;
     }
-    await _refreshAfterMutation();
   }
 
-  Future<void> deleteTransaction(int transactionId) async {
+  Future<bool> deleteTransaction(int transactionId) async {
     try {
-      await _db.deleteTransaction(transactionId);
+      final changed = await _db.deleteTransaction(transactionId);
+      if (changed == 0) return false;
+      await _refreshAfterMutation();
+      return true;
     } catch (e, s) {
       logError('delete-transaction', e, s);
+      return false;
     }
-    await _refreshAfterMutation();
   }
 
   Future<BulkSettlementResult?> markAllPaidForCustomer(int customerId) async {
@@ -404,22 +435,54 @@ class TransactionsProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> restorePaymentSnapshots(
+  Future<bool> restorePaymentSnapshots(
       List<Map<String, dynamic>> snapshots) async {
     try {
       await _db.restorePaymentSnapshots(snapshots);
+      await _refreshAfterMutation();
+      return true;
     } catch (e, s) {
       logError('restore-payment-snapshots', e, s);
+      return false;
     }
-    await _refreshAfterMutation();
   }
 
-  Future<void> reversePayment(int transactionId, int amount) async {
+  Future<bool> reversePayment(int transactionId, int amount) async {
     try {
-      await _db.reverseTransactionPayment(transactionId, amount);
+      final changed = await _db.reverseTransactionPayment(transactionId, amount);
+      if (changed == 0) return false;
+      await _refreshAfterMutation();
+      return true;
     } catch (e, s) {
       logError('reverse-payment', e, s);
+      return false;
     }
-    await _refreshAfterMutation();
+  }
+
+  /// Reads the current paid amount for a receipt, used to verify that a
+  /// payment Undo still applies before it changes anything.
+  Future<int?> getPaidAmount(int transactionId) async {
+    try {
+      final rows = await _db.snapshotTransaction(transactionId);
+      if (rows == null) return null;
+      final txn = rows['transaction'] as Map<String, dynamic>;
+      return (txn['paid_amount'] as num).toInt();
+    } catch (e, s) {
+      logError('get-paid-amount', e, s);
+      return null;
+    }
+  }
+
+  /// Returns the current transcription flag (null when the receipt is gone).
+  Future<bool?> isTranscribed(int transactionId) async {
+    try {
+      final rows = await _db.snapshotTransaction(transactionId);
+      if (rows == null) return null;
+      final txn = rows['transaction'] as Map<String, dynamic>;
+      return (txn['transcribed_to_book'] as num? ?? 0) == 1;
+    } catch (e, s) {
+      logError('is-transcribed', e, s);
+      return null;
+    }
   }
 }
