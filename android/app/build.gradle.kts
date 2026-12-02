@@ -21,7 +21,8 @@ android {
 
     defaultConfig {
         applicationId = "com.talako.app"
-        minSdk = flutter.minSdkVersion
+        // Pinned for verifiability (D-R47): API 24 = Android 7.0.
+        minSdk = 24
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
@@ -60,13 +61,20 @@ android {
     buildTypes {
         release {
             val releaseConfig = signingConfigs.getByName("release")
-            // Only attach release signing when a keystore was actually supplied;
-            // otherwise the build fails rather than shipping a debug-signed APK.
-            if (releaseConfig.storeFile != null) {
-                signingConfig = releaseConfig
-            } else {
-                isDebuggable = false
+            // Fail closed: a release build without a supplied keystore must
+            // never produce an unsigned or debug-signed APK. Gradle evaluates
+            // this configuration for every assembleRelease invocation, so the
+            // build aborts before packaging rather than shipping an unverifiable
+            // artifact.
+            if (releaseConfig.storeFile == null) {
+                throw GradleException(
+                    "Release builds require TALAKO_RELEASE_KEYSTORE and " +
+                        "TALAKO_RELEASE_KEYSTORE_PASSWORD. Refusing to build " +
+                        "an unsigned or debug-signed production APK."
+                )
             }
+            signingConfig = releaseConfig
+            isDebuggable = false
         }
     }
 }

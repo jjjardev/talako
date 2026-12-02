@@ -53,19 +53,15 @@ Future<void> openPayFlow(
         // Revalidate: never subtract from a receipt whose payment state changed
         // while the snackbar was visible.
         if (paidBefore == null) return;
-        final current = await provider.getPaidAmount(t.id);
-        if (current == null || current != paidBefore + amount) {
-          showAutoDismissSnackBar(
-            messenger,
-            message: 'Receipt changed — undo unavailable.',
-          );
-          return;
-        }
-        final reversed = await provider.reversePayment(t.id, amount);
+        final reversed = await provider.reversePaymentIfUnchanged(
+          t.id,
+          amount,
+          paidBefore + amount,
+        );
         if (!reversed) {
           showAutoDismissSnackBar(
             messenger,
-            message: 'Undo failed. Please review the receipt.',
+            message: 'Receipt changed — undo unavailable.',
           );
         }
       },

@@ -30,12 +30,21 @@ void main() {
   setUp(() async {
     final db = DatabaseHelper.instance;
     final raw = await db.database;
-    for (final table in const ['transaction_items', 'transactions', 'customers']) {
+    for (final table in const [
+      'transaction_items',
+      'transactions',
+      'customers',
+    ]) {
       await raw.delete(table);
     }
     final cid = await db.insertCustomer(Customer(name: 'Widget Customer'));
     await db.insertTransactionWithItems(cid, [
-      {'item_name': 'Widget Item', 'quantity': 1, 'price': 1000, 'subtotal': 1000},
+      {
+        'item_name': 'Widget Item',
+        'quantity': 1,
+        'price': 1000,
+        'subtotal': 1000,
+      },
     ]);
     final bookId = await db.insertTransactionWithItems(cid, [
       {'item_name': 'Book Item', 'quantity': 1, 'price': 500, 'subtotal': 500},
@@ -51,31 +60,37 @@ void main() {
   });
 
   Widget wrap(Widget child) => MaterialApp(
-        theme: ThemeData.light(useMaterial3: true).copyWith(
-          extensions: const [AppColors.light],
-        ),
-        home: ChangeNotifierProvider<TransactionsProvider>.value(
-          value: uiProvider,
-          child: child,
-        ),
-      );
+    theme: ThemeData.light(
+      useMaterial3: true,
+    ).copyWith(extensions: const [AppColors.light]),
+    home: ChangeNotifierProvider<TransactionsProvider>.value(
+      value: uiProvider,
+      child: child,
+    ),
+  );
 
   Future<void> pump(WidgetTester tester, Widget child) async {
     await tester.pumpWidget(wrap(child));
     await tester.pump(const Duration(milliseconds: 800));
   }
 
-  testWidgets('credit book keeps search field reachable with no results',
-      (tester) async {
+  testWidgets('credit book keeps search field reachable with no results', (
+    tester,
+  ) async {
     await pump(tester, const CollectionsScreen());
     expect(find.byKey(const Key('credit_search_field')), findsOneWidget);
 
     await tester.enterText(
-        find.byKey(const Key('credit_search_field')), 'nobody matches this');
+      find.byKey(const Key('credit_search_field')),
+      'nobody matches this',
+    );
     await tester.pump(const Duration(milliseconds: 800));
     expect(find.textContaining('No results for'), findsOneWidget);
-    expect(find.byKey(const Key('credit_search_field')), findsOneWidget,
-        reason: 'search must stay reachable in the empty state');
+    expect(
+      find.byKey(const Key('credit_search_field')),
+      findsOneWidget,
+      reason: 'search must stay reachable in the empty state',
+    );
 
     await tester.tap(find.text('Clear search'));
     await tester.pump(const Duration(milliseconds: 800));
@@ -91,8 +106,9 @@ void main() {
     expect(uiProvider.filter, CreditBookFilter.allOpen);
   });
 
-  testWidgets('edit sheet shows the exact W1 transcription warning',
-      (tester) async {
+  testWidgets('edit sheet shows the exact W1 transcription warning', (
+    tester,
+  ) async {
     final transcribed = provider.transcribedTransactions.last;
     await pump(tester, EditTransactionSheet(transaction: transcribed));
     expect(

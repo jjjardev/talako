@@ -3,12 +3,11 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'database/database_helper.dart';
 import 'demo/demo_seeder.dart';
+import 'main.dart' show DatabaseGate;
 import 'providers/customers_provider.dart';
 import 'providers/inventory_provider.dart';
 import 'providers/transactions_provider.dart';
 import 'providers/theme_provider.dart';
-import 'screens/main_shell.dart';
-import 'screens/onboarding_screen.dart';
 import 'utils/app_colors.dart';
 
 /// Demo entry — side-by-side install (`com.talako.app.demo`, `TalaKo Demo`).
@@ -42,7 +41,8 @@ Future<void> main() async {
     MultiProvider(
       providers: [
         ChangeNotifierProvider(
-            create: (_) => ThemeProvider(initialMode: themeMode)),
+          create: (_) => ThemeProvider(initialMode: themeMode),
+        ),
         ChangeNotifierProvider(create: (_) => CustomersProvider()),
         ChangeNotifierProvider(create: (_) => TransactionsProvider()),
         ChangeNotifierProvider(create: (_) => InventoryProvider()),
@@ -85,7 +85,7 @@ class TalaKoDemoApp extends StatelessWidget {
             ),
             extensions: const [AppColors.light],
           ),
-          home: showOnboarding ? const OnboardingScreen() : const MainShell(),
+          home: DatabaseGate(showOnboarding: showOnboarding),
         );
       },
     );

@@ -18,7 +18,8 @@ int _latestSeq = 0;
 ///   snackbar is never dismissed by an older watchdog. Older queued bars are
 ///   drained naturally: each new bar's watchdog hides whatever is at the head
 ///   of the queue until the new bar itself closes.
-ScaffoldFeatureController<SnackBar, SnackBarClosedReason> showAutoDismissSnackBar(
+ScaffoldFeatureController<SnackBar, SnackBarClosedReason>
+showAutoDismissSnackBar(
   ScaffoldMessengerState messenger, {
   required String message,
   // Long enough for a shop owner handling cash to notice and undo a
@@ -30,15 +31,12 @@ ScaffoldFeatureController<SnackBar, SnackBarClosedReason> showAutoDismissSnackBa
   final seq = ++_latestSeq;
 
   final controller = messenger.showSnackBar(
-    SnackBar(
-      content: Text(message),
-      duration: duration,
-      action: action,
-    ),
+    SnackBar(content: Text(message), duration: duration, action: action),
   );
 
   const maxTicks = 120; // absolute lifetime cap (~1 min) - never leak a timer
-  final deadlineTicks = (duration + const Duration(milliseconds: 250)).inMilliseconds ~/
+  final deadlineTicks =
+      (duration + const Duration(milliseconds: 250)).inMilliseconds ~/
       watchdogTick.inMilliseconds;
   var ticks = 0;
 

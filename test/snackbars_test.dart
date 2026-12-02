@@ -20,7 +20,9 @@ void main() {
     return messenger;
   }
 
-  testWidgets('auto-dismisses at deadline even if native timeout stalls', (tester) async {
+  testWidgets('auto-dismisses at deadline even if native timeout stalls', (
+    tester,
+  ) async {
     final messenger = await pumpApp(tester);
 
     showAutoDismissSnackBar(
@@ -34,21 +36,23 @@ void main() {
     // Advance well past the 2s duration + watchdog buffer.
     await tester.pump(const Duration(seconds: 7));
     await tester.pumpAndSettle();
-    expect(find.text('Payment complete!'), findsNothing,
-        reason: 'watchdog must guarantee dismissal');
+    expect(
+      find.text('Payment complete!'),
+      findsNothing,
+      reason: 'watchdog must guarantee dismissal',
+    );
   });
 
-  testWidgets('undo action fires callback and dismisses immediately', (tester) async {
+  testWidgets('undo action fires callback and dismisses immediately', (
+    tester,
+  ) async {
     final messenger = await pumpApp(tester);
     var undone = false;
 
     showAutoDismissSnackBar(
       messenger,
       message: 'Credit added',
-      action: SnackBarAction(
-        label: 'Undo',
-        onPressed: () => undone = true,
-      ),
+      action: SnackBarAction(label: 'Undo', onPressed: () => undone = true),
     );
     await tester.pumpAndSettle();
 
@@ -58,7 +62,9 @@ void main() {
     expect(find.text('Credit added'), findsNothing);
   });
 
-  testWidgets('a newer snackbar is not killed by an older watchdog', (tester) async {
+  testWidgets('a newer snackbar is not killed by an older watchdog', (
+    tester,
+  ) async {
     final messenger = await pumpApp(tester);
 
     showAutoDismissSnackBar(
@@ -75,8 +81,15 @@ void main() {
     // Past SECOND's deadline, the queue drains within a bounded time.
     await tester.pump(const Duration(seconds: 10));
     await tester.pumpAndSettle();
-    expect(find.text('SECOND'), findsNothing, reason: 'newest must close by its deadline');
-    expect(find.text('FIRST'), findsNothing,
-        reason: 'older snackbar must drain too instead of lingering forever');
+    expect(
+      find.text('SECOND'),
+      findsNothing,
+      reason: 'newest must close by its deadline',
+    );
+    expect(
+      find.text('FIRST'),
+      findsNothing,
+      reason: 'older snackbar must drain too instead of lingering forever',
+    );
   });
 }

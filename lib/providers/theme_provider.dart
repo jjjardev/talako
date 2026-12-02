@@ -10,9 +10,12 @@ class ThemeProvider extends ChangeNotifier {
   bool get isDarkMode => _themeMode == ThemeMode.dark;
 
   ThemeProvider({bool isDark = true, ThemeMode? initialMode})
-      : _themeMode = initialMode ?? (isDark ? ThemeMode.dark : ThemeMode.light);
+    : _themeMode = initialMode ?? (isDark ? ThemeMode.dark : ThemeMode.light);
 
-  static ThemeMode loadMode(SharedPreferences prefs, {bool fallbackDark = true}) {
+  static ThemeMode loadMode(
+    SharedPreferences prefs, {
+    bool fallbackDark = true,
+  }) {
     final stored = prefs.getString(_modeKey);
     if (stored != null) {
       for (final mode in ThemeMode.values) {
@@ -37,6 +40,7 @@ class ThemeProvider extends ChangeNotifier {
 
   Future<void> toggleTheme() async {
     await setThemeMode(
-        _themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark);
+      _themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark,
+    );
   }
 }

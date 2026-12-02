@@ -33,18 +33,20 @@ class _SettledDebtsScreenState extends State<SettledDebtsScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _settledCustomers.isEmpty
-              ? const Center(child: Text('No settled debts yet'))
-              : ListView.builder(
-                  itemCount: _settledCustomers.length,
-                  itemBuilder: (context, index) {
-                    final item = _settledCustomers[index];
-                    return ListTile(
-                      leading: const Icon(Icons.check_circle, color: Colors.green),
-                      title: Text(item['name'] as String),
-                      subtitle: Text('Last cleared: ${formatDateShort(item['last_cleared'] as String)}'),
-                    );
-                  },
-                ),
+          ? const Center(child: Text('No settled debts yet'))
+          : ListView.builder(
+              itemCount: _settledCustomers.length,
+              itemBuilder: (context, index) {
+                final item = _settledCustomers[index];
+                return ListTile(
+                  leading: const Icon(Icons.check_circle, color: Colors.green),
+                  title: Text(item['name'] as String),
+                  subtitle: Text(
+                    'Last cleared: ${formatDateShort(item['last_cleared'] as String)}',
+                  ),
+                );
+              },
+            ),
     );
   }
 }

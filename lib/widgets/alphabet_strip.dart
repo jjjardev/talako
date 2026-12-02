@@ -45,8 +45,10 @@ class AlphabetStrip extends StatelessWidget {
     required double childAspectRatio,
     double leadingVerticalInset = 0,
   }) {
-    final inner =
-        (availableWidth - horizontalPadding).clamp(1.0, double.infinity);
+    final inner = (availableWidth - horizontalPadding).clamp(
+      1.0,
+      double.infinity,
+    );
     final columns = (inner / maxCrossAxisExtent).floor().clamp(1, 100);
     final cardWidth = inner / columns;
     final cardHeight = cardWidth / childAspectRatio;
@@ -66,16 +68,23 @@ class AlphabetStrip extends StatelessWidget {
         children: [
           for (final l in letters)
             Expanded(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTapDown: (_) => onLetter(l),
-                child: Center(
-                  child: Text(
-                    l,
-                    style: TextStyle(
-                      fontSize: _fontSize(l),
-                      fontWeight: FontWeight.bold,
-                      color: Theme.of(context).colorScheme.primary,
+              child: Semantics(
+                button: true,
+                label: 'Jump to $l',
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapDown: (_) => onLetter(l),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 28),
+                    child: Center(
+                      child: Text(
+                        l,
+                        style: TextStyle(
+                          fontSize: _fontSize(l),
+                          fontWeight: FontWeight.bold,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                      ),
                     ),
                   ),
                 ),

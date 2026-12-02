@@ -7,10 +7,10 @@ enum CreditBookFilter { allOpen, active, transcribed }
 
 extension CreditBookFilterX on CreditBookFilter {
   String get label => switch (this) {
-        CreditBookFilter.allOpen => 'All open',
-        CreditBookFilter.active => 'Active',
-        CreditBookFilter.transcribed => 'Transcribed',
-      };
+    CreditBookFilter.allOpen => 'All open',
+    CreditBookFilter.active => 'Active',
+    CreditBookFilter.transcribed => 'Transcribed',
+  };
 }
 
 class TransactionItemLine {
@@ -107,17 +107,20 @@ class TransactionsProvider extends ChangeNotifier {
   String? _error;
 
   TransactionsProvider() {
-    SharedPreferences.getInstance().then((p) {
-      final stored = p.getBool('credit_grouped');
-      if (stored != null && stored != _isGrouped) {
-        _isGrouped = stored;
-        notifyListeners();
-      }
-    }).catchError((_) {});
+    SharedPreferences.getInstance()
+        .then((p) {
+          final stored = p.getBool('credit_grouped');
+          if (stored != null && stored != _isGrouped) {
+            _isGrouped = stored;
+            notifyListeners();
+          }
+        })
+        .catchError((_) {});
   }
 
   List<ActiveTransaction> get activeTransactions => _activeTransactions;
-  List<ActiveTransaction> get transcribedTransactions => _transcribedTransactions;
+  List<ActiveTransaction> get transcribedTransactions =>
+      _transcribedTransactions;
   List<GroupedCustomer> get groupedCustomers => _groupedCustomers;
   bool get isGrouped => _isGrouped;
   CreditBookFilter get filter => _filter;
@@ -145,8 +148,9 @@ class TransactionsProvider extends ChangeNotifier {
   void setGrouped(bool value) {
     if (_isGrouped == value) return;
     _isGrouped = value;
-    SharedPreferences.getInstance()
-        .then((p) => p.setBool('credit_grouped', value));
+    SharedPreferences.getInstance().then(
+      (p) => p.setBool('credit_grouped', value),
+    );
     notifyListeners();
   }
 
@@ -188,7 +192,9 @@ class TransactionsProvider extends ChangeNotifier {
     try {
       final items = await _db.getItemsForTransactions(ids);
       for (final item in items) {
-        itemsByTxn.putIfAbsent(item.transactionId, () => []).add(
+        itemsByTxn
+            .putIfAbsent(item.transactionId, () => [])
+            .add(
               TransactionItemLine(
                 itemName: item.itemName,
                 quantity: item.quantity,
@@ -256,10 +262,12 @@ class TransactionsProvider extends ChangeNotifier {
   }
 
   Future<List<ActiveTransaction>> fetchCustomerTransactions(
-      int customerId) async {
+    int customerId,
+  ) async {
     try {
-      final rows =
-          await _db.getActiveTransactionsWithCustomer(customerId: customerId);
+      final rows = await _db.getActiveTransactionsWithCustomer(
+        customerId: customerId,
+      );
       return await _buildActiveTransactions(rows);
     } catch (e, s) {
       logError('fetch-customer-transactions', e, s);
@@ -274,10 +282,12 @@ class TransactionsProvider extends ChangeNotifier {
       } else {
         // Filter sums and counts with the same predicate so a grouped tile's
         // receipt count always matches the money it displays.
-        final transcribedFlag =
-            _filter == CreditBookFilter.active ? false : null;
+        final transcribedFlag = _filter == CreditBookFilter.active
+            ? false
+            : null;
         final rows = await _db.getGroupedOpenTransactions(
-            transcribedToBook: transcribedFlag);
+          transcribedToBook: transcribedFlag,
+        );
         _groupedCustomers = rows.map((r) {
           return GroupedCustomer(
             customerId: r['customer_id'] as int,
@@ -357,7 +367,9 @@ class TransactionsProvider extends ChangeNotifier {
   }
 
   Future<bool> editTransactionItems(
-      int transactionId, List<Map<String, dynamic>> items) async {
+    int transactionId,
+    List<Map<String, dynamic>> items,
+  ) async {
     try {
       await _db.editTransactionItems(transactionId, items);
       await _refreshAfterMutation();
@@ -381,7 +393,8 @@ class TransactionsProvider extends ChangeNotifier {
   }
 
   Future<Map<String, dynamic>?> deleteTransactionWithSnapshot(
-      int transactionId) async {
+    int transactionId,
+  ) async {
     try {
       final snapshot = await _db.snapshotTransaction(transactionId);
       if (snapshot == null) return null;
@@ -394,8 +407,7 @@ class TransactionsProvider extends ChangeNotifier {
     }
   }
 
-  Future<bool> restoreTransactionSnapshot(
-      Map<String, dynamic> snapshot) async {
+  Future<bool> restoreTransactionSnapshot(Map<String, dynamic> snapshot) async {
     try {
       await _db.restoreTransactionSnapshot(snapshot);
       await _refreshAfterMutation();
@@ -436,7 +448,8 @@ class TransactionsProvider extends ChangeNotifier {
   }
 
   Future<bool> restorePaymentSnapshots(
-      List<Map<String, dynamic>> snapshots) async {
+    List<Map<String, dynamic>> snapshots,
+  ) async {
     try {
       await _db.restorePaymentSnapshots(snapshots);
       await _refreshAfterMutation();
@@ -449,13 +462,91 @@ class TransactionsProvider extends ChangeNotifier {
 
   Future<bool> reversePayment(int transactionId, int amount) async {
     try {
-      final changed = await _db.reverseTransactionPayment(transactionId, amount);
+      final changed = await _db.reverseTransactionPayment(
+        transactionId,
+        amount,
+      );
       if (changed == 0) return false;
       await _refreshAfterMutation();
       return true;
     } catch (e, s) {
       logError('reverse-payment', e, s);
       return false;
+    }
+  }
+
+  /// Atomically reverses a payment only if the receipt still has the state the
+  /// Undo was created against. Returns false when state diverged.
+  Future<bool> reversePaymentIfUnchanged(
+    int transactionId,
+    int amount,
+    int expectedPaid,
+  ) async {
+    try {
+      final changed = await _db.reversePaymentIfUnchanged(
+        transactionId,
+        amount,
+        expectedPaid,
+      );
+      if (changed == 0) return false;
+      await _refreshAfterMutation();
+      return true;
+    } catch (e, s) {
+      logError('reverse-payment-undo', e, s);
+      return false;
+    }
+  }
+
+  /// Deletes a newly-created receipt only if nobody paid it in the meantime.
+  Future<bool> deleteTransactionIfUnchanged(
+    int transactionId,
+    int expectedPaid,
+  ) async {
+    try {
+      final changed = await _db.deleteTransactionIfUnchanged(
+        transactionId,
+        expectedPaid,
+      );
+      if (changed == 0) return false;
+      await _refreshAfterMutation();
+      return true;
+    } catch (e, s) {
+      logError('add-credit-undo', e, s);
+      return false;
+    }
+  }
+
+  /// Restores a deleted receipt only if it is still absent (Undo revalidation).
+  Future<bool> restoreSnapshotIfAbsent(Map<String, dynamic> snapshot) async {
+    try {
+      final changed = await _db.restoreSnapshotIfAbsent(snapshot);
+      if (changed == 0) return false;
+      await _refreshAfterMutation();
+      return true;
+    } catch (e, s) {
+      logError('delete-undo', e, s);
+      return false;
+    }
+  }
+
+  /// Reads the current payment states of several receipts for bulk Undo checks.
+  Future<Map<int, Map<String, dynamic>>> getPaymentStates(List<int> ids) =>
+      _db.getPaymentStates(ids).catchError((e, s) {
+        logError('get-payment-states', e, s as StackTrace?);
+        return <int, Map<String, dynamic>>{};
+      });
+
+  /// Returns the current transcribed_at timestamp, or null. Used to detect an
+  /// edit made in the Undo window (edits clear both flag and timestamp).
+  Future<String?> getTranscribedAt(int transactionId) async {
+    try {
+      final rows = await _db.snapshotTransaction(transactionId);
+      if (rows == null) return null;
+      final txn = rows['transaction'] as Map<String, dynamic>;
+      return txn['transcribed_at'] as String?;
+    } catch (e, s) {
+      logError('get-transcribed-at', e, s);
+      return null;
     }
   }
 

@@ -19,14 +19,49 @@ import 'owner_use_sheet.dart';
 import 'personal_use_log_screen.dart';
 import 'settled_debts_screen.dart';
 
-class SettingsScreen extends StatelessWidget {
-  const SettingsScreen({super.key});
+class SettingsScreen extends StatefulWidget {
+  /// When true, the Backup section is scrolled into view on first frame.
+  final bool focusBackup;
+
+  const SettingsScreen({super.key, this.focusBackup = false});
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  final _scroll = ScrollController();
+  static final _backupKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.focusBackup) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final target = _backupKey.currentContext;
+        if (target != null) {
+          Scrollable.ensureVisible(
+            target,
+            duration: const Duration(milliseconds: 300),
+            curve: Curves.easeOut,
+          );
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Settings'), centerTitle: true),
       body: ListView(
+        controller: _scroll,
         padding: const EdgeInsets.all(16),
         children: [
           _section('Appearance'),
@@ -37,17 +72,20 @@ class SettingsScreen extends StatelessWidget {
                 child: SegmentedButton<ThemeMode>(
                   segments: const [
                     ButtonSegment(
-                        value: ThemeMode.dark,
-                        label: Text('Dark'),
-                        icon: Icon(Icons.dark_mode_outlined)),
+                      value: ThemeMode.dark,
+                      label: Text('Dark'),
+                      icon: Icon(Icons.dark_mode_outlined),
+                    ),
                     ButtonSegment(
-                        value: ThemeMode.light,
-                        label: Text('Light'),
-                        icon: Icon(Icons.light_mode_outlined)),
+                      value: ThemeMode.light,
+                      label: Text('Light'),
+                      icon: Icon(Icons.light_mode_outlined),
+                    ),
                     ButtonSegment(
-                        value: ThemeMode.system,
-                        label: Text('System'),
-                        icon: Icon(Icons.brightness_auto_outlined)),
+                      value: ThemeMode.system,
+                      label: Text('System'),
+                      icon: Icon(Icons.brightness_auto_outlined),
+                    ),
                   ],
                   selected: {themeProvider.themeMode},
                   onSelectionChanged: (s) =>
@@ -70,8 +108,9 @@ class SettingsScreen extends StatelessWidget {
                     isScrollControlled: true,
                     useSafeArea: true,
                     shape: const RoundedRectangleBorder(
-                      borderRadius:
-                          BorderRadius.vertical(top: Radius.circular(20)),
+                      borderRadius: BorderRadius.vertical(
+                        top: Radius.circular(20),
+                      ),
                     ),
                     builder: (_) => const OwnerUseSheet(),
                   ),
@@ -82,16 +121,19 @@ class SettingsScreen extends StatelessWidget {
                   title: const Text('Personal use log'),
                   subtitle: const Text('What you consumed yourself'),
                   onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) => const PersonalUseLogScreen())),
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const PersonalUseLogScreen(),
+                    ),
+                  ),
                 ),
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.assessment_outlined),
                   title: const Text('Monthly Summary'),
                   subtitle: const Text(
-                      'Sales, collected, personal use, spoilage, net, top sellers'),
+                    'Sales, collected, personal use, spoilage, net, top sellers',
+                  ),
                   onTap: () => _showMonthlyReport(context),
                 ),
               ],
@@ -105,13 +147,13 @@ class SettingsScreen extends StatelessWidget {
               title: const Text('Settled Debts'),
               subtitle: const Text('View fully paid customers'),
               onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                      builder: (_) => const SettledDebtsScreen())),
+                context,
+                MaterialPageRoute(builder: (_) => const SettledDebtsScreen()),
+              ),
             ),
           ),
           const SizedBox(height: 16),
-          _section('Backup'),
+          _section('Backup', key: _backupKey),
           Card(
             child: Column(
               children: [
@@ -159,11 +201,14 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 
-  Widget _section(String title) => Padding(
-        padding: const EdgeInsets.only(left: 4, bottom: 6),
-        child: Text(title,
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-      );
+  Widget _section(String title, {Key? key}) => Padding(
+    key: key,
+    padding: const EdgeInsets.only(left: 4, bottom: 6),
+    child: Text(
+      title,
+      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+    ),
+  );
 
   Future<void> _showMonthlyReport(BuildContext context) async {
     await showModalBottomSheet(
@@ -186,8 +231,9 @@ class SettingsScreen extends StatelessWidget {
     } catch (e, s) {
       logError('settings', e, s);
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Export failed: $e')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Export failed: $e')));
       }
     }
   }
@@ -218,12 +264,14 @@ class SettingsScreen extends StatelessWidget {
       ]);
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Backup restored successfully')));
+        const SnackBar(content: Text('Backup restored successfully')),
+      );
     } catch (e, s) {
       logError('settings', e, s);
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Import failed: $e')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Import failed: $e')));
       }
     }
   }
@@ -232,14 +280,16 @@ class SettingsScreen extends StatelessWidget {
     try {
       final file = await BackupService.exportRawDb();
       if (context.mounted) {
-        await Share.shareXFiles([XFile(file.path)],
-            subject: 'TalaKo Database Backup');
+        await Share.shareXFiles([
+          XFile(file.path),
+        ], subject: 'TalaKo Database Backup');
       }
     } catch (e, s) {
       logError('settings', e, s);
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Export failed: $e')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Export failed: $e')));
       }
     }
   }
@@ -254,15 +304,17 @@ class SettingsScreen extends StatelessWidget {
     } catch (e, s) {
       logError('settings', e, s);
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('File picker failed: $e')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('File picker failed: $e')));
       }
       return;
     }
     if (path == null || !context.mounted) return;
     if (!path.toLowerCase().endsWith('.db')) {
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Choose a .db database file')));
+        const SnackBar(content: Text('Choose a .db database file')),
+      );
       return;
     }
 
@@ -280,12 +332,14 @@ class SettingsScreen extends StatelessWidget {
       ]);
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Database restored successfully')));
+        const SnackBar(content: Text('Database restored successfully')),
+      );
     } catch (e, s) {
       logError('settings', e, s);
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Import failed: $e')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Import failed: $e')));
       }
     }
   }
@@ -296,11 +350,13 @@ class SettingsScreen extends StatelessWidget {
       builder: (ctx) => AlertDialog(
         title: const Text('Replace all data?'),
         content: const Text(
-            'This will replace ALL current data. The file is validated first.'),
+          'This will replace ALL current data. The file is validated first.',
+        ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Replace', style: TextStyle(color: Colors.red)),
@@ -321,23 +377,24 @@ class _MonthlyReportSheet extends StatefulWidget {
 }
 
 class _MonthlyReportSheetState extends State<_MonthlyReportSheet> {
-  late final Future<Map<String, dynamic>> _report =
-      context.read<InventoryProvider>().monthlyReport(widget.month);
+  late final Future<Map<String, dynamic>> _report = context
+      .read<InventoryProvider>()
+      .monthlyReport(widget.month);
 
   String _monthName(int m) => const [
-        'January',
-        'February',
-        'March',
-        'April',
-        'May',
-        'June',
-        'July',
-        'August',
-        'September',
-        'October',
-        'November',
-        'December'
-      ][m - 1];
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ][m - 1];
 
   Widget _reportRow(String label, String value, {bool bold = false}) {
     return Padding(
@@ -346,9 +403,12 @@ class _MonthlyReportSheetState extends State<_MonthlyReportSheet> {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(label),
-          Text(value,
-              style: TextStyle(
-                  fontWeight: bold ? FontWeight.w800 : FontWeight.bold)),
+          Text(
+            value,
+            style: TextStyle(
+              fontWeight: bold ? FontWeight.w800 : FontWeight.bold,
+            ),
+          ),
         ],
       ),
     );
@@ -368,7 +428,10 @@ class _MonthlyReportSheetState extends State<_MonthlyReportSheet> {
           }
           final r = snap.data!;
           final topItems = (r['top_items'] as List)
-              .map((row) => '${row['order_count']}x ${(row['norm_name'] as String)}')
+              .map(
+                (row) =>
+                    '${row['order_count']}x ${(row['norm_name'] as String)}',
+              )
               .join('\n  ');
           final cash = r['cash_sales'] as int? ?? 0;
           final net = r['net'] as int? ?? 0;
@@ -378,24 +441,34 @@ class _MonthlyReportSheetState extends State<_MonthlyReportSheet> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text('${_monthName(widget.month.month)} ${widget.month.year} Summary',
-                    style: const TextStyle(
-                        fontSize: 20, fontWeight: FontWeight.bold)),
+                Text(
+                  '${_monthName(widget.month.month)} ${widget.month.year} Summary',
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
                 const SizedBox(height: 16),
                 _reportRow('Sales recorded', formatCurrency(r['sales'] as int)),
                 _reportRow('Cash sales', formatCurrency(cash)),
                 _reportRow('Collected', formatCurrency(r['collected'] as int)),
                 _reportRow(
-                    'Personal use', formatCurrency(r['owner_use'] as int)),
+                  'Personal use',
+                  formatCurrency(r['owner_use'] as int),
+                ),
                 _reportRow(
-                    'Spoilage loss', formatCurrency(r['spoilage'] as int)),
+                  'Spoilage loss',
+                  formatCurrency(r['spoilage'] as int),
+                ),
                 const Divider(height: 20),
                 _reportRow('Net', formatCurrency(net), bold: true),
                 const Divider(height: 20),
                 const Align(
                   alignment: Alignment.centerLeft,
-                  child: Text('Top sellers',
-                      style: TextStyle(fontWeight: FontWeight.w600)),
+                  child: Text(
+                    'Top sellers',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Align(

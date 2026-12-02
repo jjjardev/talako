@@ -16,19 +16,19 @@ class SpoilageEntry {
   });
 
   Map<String, dynamic> toMap() => {
-        if (id != null) 'id': id,
-        'item_id': itemId,
-        'estimated_value': estimatedValue,
-        'note': note,
-        'date': date,
-      };
+    if (id != null) 'id': id,
+    'item_id': itemId,
+    'estimated_value': estimatedValue,
+    'note': note,
+    'date': date,
+  };
 
   factory SpoilageEntry.fromMap(Map<String, dynamic> map) => SpoilageEntry(
-        id: map['id'] as int?,
-        itemId: map['item_id'] as int?,
-        itemName: (map['item_name'] as String?) ?? '',
-        estimatedValue: (map['estimated_value'] as num).toInt(),
-        note: map['note'] as String?,
-        date: map['date'] as String,
-      );
+    id: map['id'] as int?,
+    itemId: map['item_id'] as int?,
+    itemName: (map['item_name'] as String?) ?? '',
+    estimatedValue: (map['estimated_value'] as num).toInt(),
+    note: map['note'] as String?,
+    date: map['date'] as String,
+  );
 }

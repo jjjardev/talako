@@ -4,14 +4,10 @@ class Customer {
   final String createdAt;
 
   Customer({this.id, required this.name, String? createdAt})
-      : createdAt = createdAt ?? DateTime.now().toIso8601String();
+    : createdAt = createdAt ?? DateTime.now().toIso8601String();
 
   Map<String, dynamic> toMap() {
-    return {
-      if (id != null) 'id': id,
-      'name': name,
-      'created_at': createdAt,
-    };
+    return {if (id != null) 'id': id, 'name': name, 'created_at': createdAt};
   }
 
   factory Customer.fromMap(Map<String, dynamic> map) {

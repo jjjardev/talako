@@ -25,8 +25,8 @@ class StockHomeScreen extends StatelessWidget {
                 ? IconButton(
                     tooltip: 'Share list',
                     icon: const Icon(Icons.share),
-                    onPressed: () => shareShoppingList(
-                        context.read<InventoryProvider>()),
+                    onPressed: () =>
+                        shareShoppingList(context.read<InventoryProvider>()),
                   )
                 : const SizedBox.shrink(),
           ),
@@ -43,10 +43,18 @@ class StockHomeScreen extends StatelessWidget {
                   valueListenable: segment,
                   builder: (context, s, _) => SegmentedButton<StockSegment>(
                     segments: [
-                      const ButtonSegment(value: StockSegment.shelf, label: Text('Shelf')),
+                      const ButtonSegment(
+                        value: StockSegment.shelf,
+                        label: Text('Shelf'),
+                      ),
                       ButtonSegment(
-                          value: StockSegment.shopping,
-                          label: Text(shoppingCount > 0 ? 'Shopping ($shoppingCount)' : 'Shopping')),
+                        value: StockSegment.shopping,
+                        label: Text(
+                          shoppingCount > 0
+                              ? 'Shopping ($shoppingCount)'
+                              : 'Shopping',
+                        ),
+                      ),
                     ],
                     selected: {s},
                     onSelectionChanged: (sel) => segment.value = sel.first,

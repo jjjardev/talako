@@ -90,14 +90,17 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('Restore a backup?'),
         content: const Text(
-            'This replaces the empty database with the selected backup.'),
+          'This replaces the empty database with the selected backup.',
+        ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Restore')),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Restore'),
+          ),
         ],
       ),
     );
@@ -117,13 +120,15 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       await BackupService.markBackedUp();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Backup restored successfully')));
+        const SnackBar(content: Text('Backup restored successfully')),
+      );
       await _completeOnboarding();
     } catch (e, s) {
       logError('onboarding-restore', e, s);
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Restore failed: $e')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Restore failed: $e')));
       }
     }
   }
@@ -154,20 +159,25 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(page.icon,
-                            size: 96, color: theme.colorScheme.primary),
+                        Icon(
+                          page.icon,
+                          size: 96,
+                          color: theme.colorScheme.primary,
+                        ),
                         const SizedBox(height: 32),
                         Text(
                           page.title,
-                          style: theme.textTheme.headlineSmall
-                              ?.copyWith(fontWeight: FontWeight.bold),
+                          style: theme.textTheme.headlineSmall?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          ),
                           textAlign: TextAlign.center,
                         ),
                         const SizedBox(height: 16),
                         Text(
                           page.body,
-                          style: theme.textTheme.bodyLarge
-                              ?.copyWith(height: 1.5),
+                          style: theme.textTheme.bodyLarge?.copyWith(
+                            height: 1.5,
+                          ),
                           textAlign: TextAlign.center,
                         ),
                         if (i == 0 || i == _pages.length - 1) ...[

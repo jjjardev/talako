@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/inventory_provider.dart';
+import '../utils/app_colors.dart';
 import '../utils/currency_format.dart';
 import '../utils/date_format.dart';
 
@@ -53,20 +54,27 @@ class _PersonalUseLogScreenState extends State<PersonalUseLogScreen> {
               children: [
                 Card(
                   margin: const EdgeInsets.all(12),
-                  color: Colors.orange.shade50,
+                  color: AppColors.of(context).watchSurface,
                   child: Padding(
                     padding: const EdgeInsets.all(16),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text('Consumed this month',
-                            style: TextStyle(
-                                fontSize: 15, color: Colors.grey.shade800)),
-                        Text(formatCurrency(_totalThisMonth),
-                            style: TextStyle(
-                                fontSize: 20,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.orange.shade900)),
+                        Text(
+                          'Consumed this month',
+                          style: TextStyle(
+                            fontSize: 15,
+                            color: AppColors.of(context).subtleText,
+                          ),
+                        ),
+                        Text(
+                          formatCurrency(_totalThisMonth),
+                          style: TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.of(context).watchForeground,
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -74,8 +82,11 @@ class _PersonalUseLogScreenState extends State<PersonalUseLogScreen> {
                 Expanded(
                   child: _log.isEmpty
                       ? Center(
-                          child: Text('Nothing recorded yet',
-                              style: TextStyle(color: Colors.grey.shade500)))
+                          child: Text(
+                            'Nothing recorded yet',
+                            style: TextStyle(color: Colors.grey.shade500),
+                          ),
+                        )
                       : RefreshIndicator(
                           onRefresh: _load,
                           child: ListView.builder(
@@ -83,18 +94,28 @@ class _PersonalUseLogScreenState extends State<PersonalUseLogScreen> {
                             itemCount: _log.length,
                             itemBuilder: (context, i) {
                               final row = _log[i];
-                              final names = (row['item_names'] as String? ?? '');
+                              final names =
+                                  (row['item_names'] as String? ?? '');
                               return ListTile(
-                                leading: const Icon(Icons.takeout_dining_outlined,
-                                    color: Colors.orange),
-                                title: Text(names.isEmpty
-                                    ? 'Stock taken'
-                                    : names.replaceAll(',', ', ')),
-                                subtitle: Text(formatDate(row['date'] as String)),
+                                leading: const Icon(
+                                  Icons.takeout_dining_outlined,
+                                  color: Colors.orange,
+                                ),
+                                title: Text(
+                                  names.isEmpty
+                                      ? 'Stock taken'
+                                      : names.replaceAll(',', ', '),
+                                ),
+                                subtitle: Text(
+                                  formatDate(row['date'] as String),
+                                ),
                                 trailing: Text(
                                   formatCurrency(
-                                      (row['total_amount'] as num).toInt()),
-                                  style: const TextStyle(fontWeight: FontWeight.w600),
+                                    (row['total_amount'] as num).toInt(),
+                                  ),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
                               );
                             },

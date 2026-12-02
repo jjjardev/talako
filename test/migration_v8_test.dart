@@ -20,8 +20,7 @@ void main() {
     await databaseFactory.deleteDatabase(dbPath);
   });
 
-  test('v6 database migrates to v8 money, owner-use, and item links',
-      () async {
+  test('v6 database migrates to v8 money, owner-use, and item links', () async {
     final legacy = await databaseFactory.openDatabase(
       dbPath,
       options: OpenDatabaseOptions(
@@ -187,8 +186,10 @@ void main() {
     expect(txns[1]['customer_id'], isNull);
     expect(txns[1]['is_owner_consumption'], 1);
 
-    final lines =
-        await (await db.database).query('transaction_items', orderBy: 'id');
+    final lines = await (await db.database).query(
+      'transaction_items',
+      orderBy: 'id',
+    );
     expect(lines[0]['item_id'], 1);
     expect((lines[0]['price'] as num).toInt(), 2550);
     expect((lines[0]['subtotal'] as num).toInt(), 5100);
@@ -198,12 +199,14 @@ void main() {
 
     expect(txns[0]['transcribed_to_book'], 0);
     expect(txns[0]['transcribed_at'], isNull);
-    final columns =
-        await (await db.database).rawQuery('PRAGMA table_info(transactions)');
+    final columns = await (await db.database).rawQuery(
+      'PRAGMA table_info(transactions)',
+    );
     expect(columns.any((c) => c['name'] == 'transcribed_to_book'), isTrue);
     expect(columns.any((c) => c['name'] == 'transcribed_at'), isTrue);
-    final indexes = await (await db.database)
-        .rawQuery("PRAGMA index_list('transactions')");
+    final indexes = await (await db.database).rawQuery(
+      "PRAGMA index_list('transactions')",
+    );
     expect(indexes.any((i) => i['name'] == 'idx_txn_transcribed'), isTrue);
 
     final version = await (await db.database).getVersion();
@@ -212,12 +215,17 @@ void main() {
     final dir = Directory(dirname(dbPath));
     final backups = await dir
         .list()
-        .where((e) =>
-            (e.path.contains('pre_v7_') || e.path.contains('pre_v8_')) &&
-            e.path.endsWith('.db'))
+        .where(
+          (e) =>
+              (e.path.contains('pre_v7_') || e.path.contains('pre_v8_')) &&
+              e.path.endsWith('.db'),
+        )
         .toList();
-    expect(backups, isNotEmpty,
-        reason: 'migration must leave a pre-migration recovery copy');
+    expect(
+      backups,
+      isNotEmpty,
+      reason: 'migration must leave a pre-migration recovery copy',
+    );
     await db.close();
   });
 }

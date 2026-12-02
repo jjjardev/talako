@@ -99,16 +99,32 @@ class AppColors extends ThemeExtension<AppColors> {
     if (other is! AppColors) return this;
     return AppColors(
       overdueSurface: Color.lerp(overdueSurface, other.overdueSurface, t)!,
-      overdueForeground: Color.lerp(overdueForeground, other.overdueForeground, t)!,
+      overdueForeground: Color.lerp(
+        overdueForeground,
+        other.overdueForeground,
+        t,
+      )!,
       watchSurface: Color.lerp(watchSurface, other.watchSurface, t)!,
       watchForeground: Color.lerp(watchForeground, other.watchForeground, t)!,
       recentSurface: Color.lerp(recentSurface, other.recentSurface, t)!,
-      recentForeground: Color.lerp(recentForeground, other.recentForeground, t)!,
+      recentForeground: Color.lerp(
+        recentForeground,
+        other.recentForeground,
+        t,
+      )!,
       moneyColor: Color.lerp(moneyColor, other.moneyColor, t)!,
       warningSurface: Color.lerp(warningSurface, other.warningSurface, t)!,
-      warningForeground: Color.lerp(warningForeground, other.warningForeground, t)!,
+      warningForeground: Color.lerp(
+        warningForeground,
+        other.warningForeground,
+        t,
+      )!,
       successSurface: Color.lerp(successSurface, other.successSurface, t)!,
-      successForeground: Color.lerp(successForeground, other.successForeground, t)!,
+      successForeground: Color.lerp(
+        successForeground,
+        other.successForeground,
+        t,
+      )!,
       subtleText: Color.lerp(subtleText, other.subtleText, t)!,
     );
   }

@@ -29,57 +29,65 @@ class InventoryProvider extends ChangeNotifier {
 
   InventoryProvider() {
     // Restore last-used Shelf layout (fire-and-forget).
-    SharedPreferences.getInstance().then((p) {
-      final f = p.getInt('shelf_filter');
-      final so = p.getString('shelf_sort');
-      var changed = false;
-      if (f != null && f >= 0 && f < StockFilter.values.length && f != _filter.index) {
-        _filter = StockFilter.values[f];
-        changed = true;
-      }
-      if (so == 'urgent' && _sort != ShelfSort.urgent) {
-        _sort = ShelfSort.urgent;
-        changed = true;
-      }
-      if (changed) notifyListeners();
-    }).catchError((_) {});
+    SharedPreferences.getInstance()
+        .then((p) {
+          final f = p.getInt('shelf_filter');
+          final so = p.getString('shelf_sort');
+          var changed = false;
+          if (f != null &&
+              f >= 0 &&
+              f < StockFilter.values.length &&
+              f != _filter.index) {
+            _filter = StockFilter.values[f];
+            changed = true;
+          }
+          if (so == 'urgent' && _sort != ShelfSort.urgent) {
+            _sort = ShelfSort.urgent;
+            changed = true;
+          }
+          if (changed) notifyListeners();
+        })
+        .catchError((_) {});
   }
 
   void setFilter(StockFilter f) {
     if (_filter == f) return;
     _filter = f;
-    SharedPreferences.getInstance().then((p) => p.setInt('shelf_filter', f.index));
+    SharedPreferences.getInstance().then(
+      (p) => p.setInt('shelf_filter', f.index),
+    );
     notifyListeners();
   }
 
   void setSort(ShelfSort sort) {
     if (_sort == sort) return;
     _sort = sort;
-    SharedPreferences.getInstance().then((p) => p.setString('shelf_sort', sort.name));
+    SharedPreferences.getInstance().then(
+      (p) => p.setString('shelf_sort', sort.name),
+    );
     notifyListeners();
   }
-
 
   bool isLowOrOut(Item i) =>
       i.stockStatus == StockStatus.runningLow ||
       i.stockStatus == StockStatus.outOfStock;
 
   int _statusRank(Item i) => switch (i.stockStatus) {
-        StockStatus.outOfStock => 0,
-        StockStatus.runningLow => 1,
-        StockStatus.wellStocked => 2,
-        StockStatus.cold => 3,
-      };
+    StockStatus.outOfStock => 0,
+    StockStatus.runningLow => 1,
+    StockStatus.wellStocked => 2,
+    StockStatus.cold => 3,
+  };
 
   List<Item> get filteredItems {
     final list = switch (_filter) {
       StockFilter.all => _items,
       StockFilter.retail =>
-          _items.where((i) => i.usageType != UsageType.ingredientOnly).toList(),
+        _items.where((i) => i.usageType != UsageType.ingredientOnly).toList(),
       StockFilter.ingredients => _items.where((i) => i.isIngredient).toList(),
       StockFilter.lowOrOut => _items.where(isLowOrOut).toList(),
       StockFilter.cold =>
-          _items.where((i) => i.stockStatus == StockStatus.cold).toList(),
+        _items.where((i) => i.stockStatus == StockStatus.cold).toList(),
     };
     return _applySort(list);
   }
@@ -93,8 +101,7 @@ class InventoryProvider extends ChangeNotifier {
         return a.name.toLowerCase().compareTo(b.name.toLowerCase());
       });
     } else {
-      list.sort((a, b) =>
-          a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      list.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     }
     return list;
   }
@@ -102,16 +109,16 @@ class InventoryProvider extends ChangeNotifier {
   List<Item> get shoppingList {
     final lowOrOutList = _items.where(isLowOrOut).toList();
     int rank(Item i) => switch (i.stockStatus) {
-          StockStatus.outOfStock => 0,
-          StockStatus.runningLow => 1,
-          _ => 2,
-        };
+      StockStatus.outOfStock => 0,
+      StockStatus.runningLow => 1,
+      _ => 2,
+    };
     lowOrOutList.sort((a, b) {
       final r = rank(a).compareTo(rank(b));
       if (r != 0) return r;
       return a.name.toLowerCase().compareTo(b.name.toLowerCase());
     });
-      return lowOrOutList;
+    return lowOrOutList;
   }
 
   Item? itemById(int id) {
@@ -133,10 +140,6 @@ class InventoryProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-
-
-
-
   // ─── Shelf actions ─────────────────────────────────────────────────
 
   final Map<int, DateTime> _lastCycle = {};
@@ -149,13 +152,15 @@ class InventoryProvider extends ChangeNotifier {
     final item = itemById(itemId);
     if (item == null) return;
     try {
-      await _db.updateItemStockStatus(item.id!, item.stockStatus.next().dbValue);
+      await _db.updateItemStockStatus(
+        item.id!,
+        item.stockStatus.next().dbValue,
+      );
       await loadInventory();
     } catch (e, s) {
       logError('cycle-stock', e, s);
     }
   }
-
 
   Future<String?> addItem({
     required String name,
@@ -173,12 +178,14 @@ class InventoryProvider extends ChangeNotifier {
       logError('check-name-taken', e, s);
     }
     try {
-      await _db.insertItem(Item(
-        name: trimmed,
-        price: price,
-        usageType: usageType,
-        stockStatus: stockStatus,
-      ));
+      await _db.insertItem(
+        Item(
+          name: trimmed,
+          price: price,
+          usageType: usageType,
+          stockStatus: stockStatus,
+        ),
+      );
       await loadInventory();
       return null;
     } catch (e) {
@@ -236,25 +243,30 @@ class InventoryProvider extends ChangeNotifier {
     }
   }
 
-
-
-
   // ─── Spoilage ──────────────────────────────────────────────────────
 
-  Future<void> logSpoilage(int itemId, int value, String? note,
-      {bool markEmpty = true}) async {
+  Future<void> logSpoilage(
+    int itemId,
+    int value,
+    String? note, {
+    bool markEmpty = true,
+  }) async {
     try {
-      await _db.insertSpoilage(SpoilageEntry(
-        itemId: itemId,
-        estimatedValue: value,
-        note: note,
-        date: DateTime.now().toIso8601String(),
-      ));
+      await _db.insertSpoilage(
+        SpoilageEntry(
+          itemId: itemId,
+          estimatedValue: value,
+          note: note,
+          date: DateTime.now().toIso8601String(),
+        ),
+      );
       if (markEmpty) {
         final item = itemById(itemId);
         if (item != null) {
           await _db.updateItemStockStatus(
-              itemId, StockStatus.outOfStock.dbValue);
+            itemId,
+            StockStatus.outOfStock.dbValue,
+          );
         }
       }
       await loadInventory();
@@ -275,8 +287,11 @@ class InventoryProvider extends ChangeNotifier {
   /// customer. It never appears in the Credit Book.
   Future<bool> recordOwnerUse(List<Map<String, dynamic>> lines) async {
     try {
-      await _db.insertTransactionWithItems(null, lines,
-          isOwnerConsumption: true);
+      await _db.insertTransactionWithItems(
+        null,
+        lines,
+        isOwnerConsumption: true,
+      );
       return true;
     } catch (e, s) {
       logError('owner-use', e, s);
@@ -293,7 +308,9 @@ class InventoryProvider extends ChangeNotifier {
     final monthStart = DateTime(month.year, month.month).toIso8601String();
     try {
       final summary = await _db.getSalesSummarySince(monthStart);
-      final spoilage = await spoilageTotalSince(DateTime(month.year, month.month));
+      final spoilage = await spoilageTotalSince(
+        DateTime(month.year, month.month),
+      );
       final topItems = await _db.getTopItemsSince(monthStart);
       final ownerLog = await ownerUseLog(limit: 500);
       final ownerCountMonth = ownerLog

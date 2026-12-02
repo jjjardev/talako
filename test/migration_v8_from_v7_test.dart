@@ -94,16 +94,19 @@ void main() {
     await legacy.close();
 
     final db = DatabaseHelper.instance;
-    final row = (await (await db.database)
-            .query('transactions', where: 'id = ?', whereArgs: [1]))
-        .first;
+    final row = (await (await db.database).query(
+      'transactions',
+      where: 'id = ?',
+      whereArgs: [1],
+    )).first;
     expect((await (await db.database).getVersion()), 8);
     expect((row['total_amount'] as num).toInt(), 1500);
     expect(row['transcribed_to_book'], 0);
     expect(row['transcribed_at'], isNull);
 
-    final indexes = await (await db.database)
-        .rawQuery("PRAGMA index_list('transactions')");
+    final indexes = await (await db.database).rawQuery(
+      "PRAGMA index_list('transactions')",
+    );
     expect(indexes.any((i) => i['name'] == 'idx_txn_transcribed'), isTrue);
     await db.close();
   });

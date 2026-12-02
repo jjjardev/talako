@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../utils/app_colors.dart';
 import '../utils/currency_format.dart';
 import '../utils/money.dart';
 
@@ -29,9 +30,11 @@ class _PaySheetState extends State<PaySheet> {
     return widget.remainingBalance - paid;
   }
 
-  bool get _isValid => _displayAmount > 0 && _displayAmount <= widget.remainingBalance;
+  bool get _isValid =>
+      _displayAmount > 0 && _displayAmount <= widget.remainingBalance;
 
-  bool get _isFullPayment => isFullPayment(_displayAmount, widget.remainingBalance);
+  bool get _isFullPayment =>
+      isFullPayment(_displayAmount, widget.remainingBalance);
 
   @override
   Widget build(BuildContext context) {
@@ -44,110 +47,142 @@ class _PaySheetState extends State<PaySheet> {
       ),
       child: SingleChildScrollView(
         child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.payments, size: 24, color: Colors.green),
-              const SizedBox(width: 8),
-              Text('Pay - ${widget.customerName}',
-                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-              const Spacer(),
-              IconButton(
-                icon: const Icon(Icons.close),
-                tooltip: 'Close',
-                onPressed: () => Navigator.pop(context),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Card(
-            color: Colors.teal.shade50,
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                children: [
-                  Text('Remaining Balance',
-                      style: TextStyle(fontSize: 14, color: Colors.grey.shade800)),
-                  const SizedBox(height: 4),
-                  Text(
-                    formatCurrency(widget.remainingBalance),
-                    style: TextStyle(
-                        fontSize: 28,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.teal.shade800),
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.payments, size: 24, color: Colors.green),
+                const SizedBox(width: 8),
+                Text(
+                  'Pay - ${widget.customerName}',
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
                   ),
-                  const SizedBox(height: 12),
-                  const Divider(),
-                  Text('Payment Amount',
-                      style: TextStyle(fontSize: 14, color: Colors.grey.shade800)),
-                  const SizedBox(height: 4),
-                  Text(
-                    _input.isEmpty ? '₱ 0.00' : formatCurrency(_displayAmount),
-                    style: TextStyle(
-                      fontSize: 32,
-                      fontWeight: FontWeight.bold,
-                      color: _isValid ? Colors.green.shade700 : Colors.red,
+                ),
+                const Spacer(),
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  tooltip: 'Close',
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Card(
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  children: [
+                    Text(
+                      'Remaining Balance',
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: AppColors.of(context).subtleText,
+                      ),
                     ),
-                  ),
-                  if (_input.isNotEmpty && _isValid) ...[
                     const SizedBox(height: 4),
                     Text(
-                      _isFullPayment ? 'Fully paid' : 'Remaining: ${formatCurrency(_newRemaining)}',
-                      style: TextStyle(fontSize: 14, color: _isFullPayment ? Colors.green : Colors.orange),
+                      formatCurrency(widget.remainingBalance),
+                      style: TextStyle(
+                        fontSize: 28,
+                        fontWeight: FontWeight.bold,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
                     ),
+                    const SizedBox(height: 12),
+                    const Divider(),
+                    Text(
+                      'Payment Amount',
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: AppColors.of(context).subtleText,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      _input.isEmpty
+                          ? '₱ 0.00'
+                          : formatCurrency(_displayAmount),
+                      style: TextStyle(
+                        fontSize: 32,
+                        fontWeight: FontWeight.bold,
+                        color: _isValid ? Colors.green.shade700 : Colors.red,
+                      ),
+                    ),
+                    if (_input.isNotEmpty && _isValid) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        _isFullPayment
+                            ? 'Fully paid'
+                            : 'Remaining: ${formatCurrency(_newRemaining)}',
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: _isFullPayment ? Colors.green : Colors.orange,
+                        ),
+                      ),
+                    ],
+                    if (_input.isNotEmpty && !_isValid)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 4),
+                        child: Text(
+                          'Amount exceeds balance',
+                          style: TextStyle(color: Colors.red, fontSize: 12),
+                        ),
+                      ),
                   ],
-                  if (_input.isNotEmpty && !_isValid)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 4),
-                      child: Text('Amount exceeds balance', style: TextStyle(color: Colors.red, fontSize: 12)),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          if (_isValid && !_isFullPayment)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: ActionChip(
-                  avatar: const Icon(Icons.done_all, size: 16,
-                      color: Colors.white),
-                  label: Text(
-                      'Pay full ${formatCurrency(widget.remainingBalance)}'),
-                  backgroundColor: Colors.green.shade600,
-                  labelStyle: const TextStyle(color: Colors.white),
-                  onPressed: () => setState(() {
-                    _input = formatMinorPlain(widget.remainingBalance);
-                  }),
                 ),
               ),
             ),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            height: 52,
-            child: ElevatedButton(
-              onPressed: _isValid ? _confirm : null,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.green,
-                foregroundColor: Colors.white,
-                disabledBackgroundColor: Colors.grey.shade300,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            if (_isValid && !_isFullPayment)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: ActionChip(
+                    avatar: const Icon(
+                      Icons.done_all,
+                      size: 16,
+                      color: Colors.white,
+                    ),
+                    label: Text(
+                      'Pay full ${formatCurrency(widget.remainingBalance)}',
+                    ),
+                    backgroundColor: Colors.green.shade600,
+                    labelStyle: const TextStyle(color: Colors.white),
+                    onPressed: () => setState(() {
+                      _input = formatMinorPlain(widget.remainingBalance);
+                    }),
+                  ),
+                ),
               ),
-              child: Text(
-                _isFullPayment
-                    ? 'Confirm Full Payment'
-                    : 'Confirm Payment (${formatCurrency(_displayAmount)})',
-                style: const TextStyle(fontSize: 18),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              height: 52,
+              child: ElevatedButton(
+                onPressed: _isValid ? _confirm : null,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.green,
+                  foregroundColor: Colors.white,
+                  disabledBackgroundColor: Colors.grey.shade300,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                child: Text(
+                  _isFullPayment
+                      ? 'Confirm Full Payment'
+                      : 'Confirm Payment (${formatCurrency(_displayAmount)})',
+                  style: const TextStyle(fontSize: 18),
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 12),
-          _buildNumpad(),
-        ],
-      ),
+            const SizedBox(height: 12),
+            _buildNumpad(),
+          ],
+        ),
       ),
     );
   }
@@ -199,7 +234,9 @@ class _PaySheetState extends State<PaySheet> {
                 child: OutlinedButton(
                   onPressed: () {
                     setState(() {
-                      if (_input.isNotEmpty) _input = _input.substring(0, _input.length - 1);
+                      if (_input.isNotEmpty) {
+                        _input = _input.substring(0, _input.length - 1);
+                      }
                     });
                   },
                   style: _numpadStyle(),
@@ -249,7 +286,9 @@ class _PaySheetState extends State<PaySheet> {
     HapticFeedback.mediumImpact();
     // The sheet only returns the amount. openPayFlow owns the write so it can
     // gate the success snackbar and Undo on the actual database result.
-    Navigator.pop(context,
-        _isFullPayment ? widget.remainingBalance : _displayAmount);
+    Navigator.pop(
+      context,
+      _isFullPayment ? widget.remainingBalance : _displayAmount,
+    );
   }
 }

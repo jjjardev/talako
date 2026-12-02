@@ -4,9 +4,9 @@
 
 [![Version](https://img.shields.io/badge/version-2.17.0%2B1-teal)](https://github.com/jjjardev/talako/releases/tag/v2.17.0)
 [![Schema](https://img.shields.io/badge/schema-v8-blue)](https://github.com/jjjardev/talako/blob/main/lib/database/database_helper.dart)
-[![Tests](https://img.shields.io/badge/tests-62%20passed-brightgreen)](https://github.com/jjjardev/talako/actions)
+[![Tests](https://img.shields.io/badge/tests-65%20passed-brightgreen)](https://github.com/jjjardev/talako/actions)
 [![License](https://img.shields.io/badge/license-Apache%202.0-lightgrey)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Android%205.0%2B-green)]()
+[![Platform](https://img.shields.io/badge/platform-Android%207.0%2B-green)]()
 
 **TalaKo** is an **offline-first** Android app for small store owners who sell on credit. No internet needed. No account required. Your data stays on your phone.
 
@@ -54,8 +54,8 @@
 
 | Step | Action | Tip |
 |------|--------|-----|
-| **1. Install** | Download `app-release.apk` from [Releases](https://github.com/jjjardev/talako/releases) → Install | Allow *Install unknown apps* once |
-| **2. First launch** | Swipe the 4-page onboarding → `Skip` or `Get Started` | Covers Credit Book, Stock, Shopping, Payments |
+| **1. Install** | Download `app-prod-release.apk` from [Releases](https://github.com/jjjardev/talako/releases) → Install | Allow *Install unknown apps* once |
+| **2. First launch** | Swipe the 4-page onboarding → `Skip` or `Get Started` | Covers Money, Shelf, Shopping, Backup |
 | **3. Add items to Shelf** | `Stock` tab → `+` → name, price, `Retail / Ingredient / Both`, initial `Well/Low/Out` | Sort `Urgent` to see `Out` first |
 | **4. Add a credit** | `Credit Book` → `+` → customer + items (qty × price) → `Save` → `Undo` if needed | Autocomplete merges recent + catalog names |
 | **5. Track debts** | Credit Book shows **overdue total** (`red`) + tiles `Today / Nd ago — MMM dd, yyyy h:mm a (Overdue!)` | Search or toggle **Group by customer** |
@@ -91,7 +91,7 @@ Any micro-business extending credit where a paper notebook is the current system
 | **APK size** | **~58 MB** (measured `v2.17.0` `assembleRelease`) |
 | **Min SDK** | Android 7.0 (API 24, verified from packaged APK) |
 | **Internet** | **Not required** — no `INTERNET` permission |
-| **Tests** | **62** automated (database, inventory, migrations, money, formatting, snackbars, widget flows) |
+| **Tests** | **65** automated (database, inventory, migrations, money, formatting, snackbars, widget flows) |
 | **License** | Apache 2.0 |
 
 ---
@@ -159,7 +159,7 @@ test/
 
 ```bash
 flutter pub get
-flutter test        # 62 tests
+flutter test        # 65 tests
 flutter build apk --release
 ```
 
@@ -168,7 +168,7 @@ variables (`TALAKO_RELEASE_KEYSTORE`, `TALAKO_RELEASE_KEYSTORE_PASSWORD`,
 `TALAKO_RELEASE_KEY_ALIAS`, `TALAKO_RELEASE_KEY_PASSWORD`); without one the
 release build intentionally fails rather than shipping a debug-signed APK.
 
-APK output: `build/app/outputs/flutter-apk/app-release.apk` (~58 MB)
+APK output: `build/app/outputs/flutter-apk/app-prod-release.apk` (~58 MB)
 
 To build the side-by-side demo flavor (separate package `com.talako.app.demo`,
 seeded local data, own database):

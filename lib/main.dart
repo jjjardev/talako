@@ -21,7 +21,9 @@ void main() async {
   runApp(
     MultiProvider(
       providers: [
-        ChangeNotifierProvider(create: (_) => ThemeProvider(initialMode: themeMode)),
+        ChangeNotifierProvider(
+          create: (_) => ThemeProvider(initialMode: themeMode),
+        ),
         ChangeNotifierProvider(create: (_) => CustomersProvider()),
         ChangeNotifierProvider(create: (_) => TransactionsProvider()),
         ChangeNotifierProvider(create: (_) => InventoryProvider()),
@@ -64,23 +66,23 @@ class TalaKoApp extends StatelessWidget {
             ),
             extensions: const [AppColors.light],
           ),
-          home: _DatabaseGate(showOnboarding: showOnboarding),
+          home: DatabaseGate(showOnboarding: showOnboarding),
         );
       },
     );
   }
 }
 
-class _DatabaseGate extends StatefulWidget {
+class DatabaseGate extends StatefulWidget {
   final bool showOnboarding;
 
-  const _DatabaseGate({required this.showOnboarding});
+  const DatabaseGate({super.key, required this.showOnboarding});
 
   @override
-  State<_DatabaseGate> createState() => _DatabaseGateState();
+  State<DatabaseGate> createState() => DatabaseGateState();
 }
 
-class _DatabaseGateState extends State<_DatabaseGate> {
+class DatabaseGateState extends State<DatabaseGate> {
   late Future<void> _open;
 
   @override

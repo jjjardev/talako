@@ -4,63 +4,63 @@ enum UsageType { retailOnly, ingredientOnly, both }
 
 extension UsageTypeX on UsageType {
   String get dbValue => switch (this) {
-        UsageType.retailOnly => 'retail_only',
-        UsageType.ingredientOnly => 'ingredient_only',
-        UsageType.both => 'both',
-      };
+    UsageType.retailOnly => 'retail_only',
+    UsageType.ingredientOnly => 'ingredient_only',
+    UsageType.both => 'both',
+  };
 
   String get label => switch (this) {
-        UsageType.retailOnly => 'Retail',
-        UsageType.ingredientOnly => 'Ingredient',
-        UsageType.both => 'Both',
-      };
+    UsageType.retailOnly => 'Retail',
+    UsageType.ingredientOnly => 'Ingredient',
+    UsageType.both => 'Both',
+  };
 
   IconData get icon => switch (this) {
-        UsageType.retailOnly => Icons.storefront_outlined,
-        UsageType.ingredientOnly => Icons.soup_kitchen_outlined,
-        UsageType.both => Icons.restaurant_menu,
-      };
+    UsageType.retailOnly => Icons.storefront_outlined,
+    UsageType.ingredientOnly => Icons.soup_kitchen_outlined,
+    UsageType.both => Icons.restaurant_menu,
+  };
 
-  static UsageType fromDb(String? value) =>
-      UsageType.values.firstWhere(
-        (t) => t.dbValue == value,
-        orElse: () => UsageType.retailOnly,
-      );
+  static UsageType fromDb(String? value) => UsageType.values.firstWhere(
+    (t) => t.dbValue == value,
+    orElse: () => UsageType.retailOnly,
+  );
 }
 
 enum StockStatus { wellStocked, runningLow, outOfStock, cold }
 
 extension StockStatusX on StockStatus {
   String get dbValue => switch (this) {
-        StockStatus.wellStocked => 'well_stocked',
-        StockStatus.runningLow => 'running_low',
-        StockStatus.outOfStock => 'out_of_stock',
-        StockStatus.cold => 'cold',
-      };
+    StockStatus.wellStocked => 'well_stocked',
+    StockStatus.runningLow => 'running_low',
+    StockStatus.outOfStock => 'out_of_stock',
+    StockStatus.cold => 'cold',
+  };
 
   String get label => switch (this) {
-        StockStatus.wellStocked => 'Well Stocked',
-        StockStatus.runningLow => 'Running Low',
-        StockStatus.outOfStock => 'Out of Stock',
-        StockStatus.cold => 'Cold / Dead',
-      };
+    StockStatus.wellStocked => 'Well Stocked',
+    StockStatus.runningLow => 'Running Low',
+    StockStatus.outOfStock => 'Out of Stock',
+    StockStatus.cold => 'Cold / Dead',
+  };
 
   Color get color => switch (this) {
-        StockStatus.wellStocked => Colors.green,
-        StockStatus.runningLow => Colors.orange,
-        StockStatus.outOfStock => Colors.red,
-        StockStatus.cold => Colors.blueGrey,
-      };
+    StockStatus.wellStocked => Colors.green,
+    StockStatus.runningLow => Colors.orange,
+    StockStatus.outOfStock => Colors.red,
+    StockStatus.cold => Colors.blueGrey,
+  };
 
   /// Tap-cycle: Well → Low → Out → Well. Cold is Archive-only, not in tap loop.
   StockStatus next() => switch (this) {
-        StockStatus.wellStocked => StockStatus.runningLow,
-        StockStatus.runningLow => StockStatus.outOfStock,
-        StockStatus.outOfStock => StockStatus.wellStocked,
-        StockStatus.cold => StockStatus.wellStocked,
-      };
+    StockStatus.wellStocked => StockStatus.runningLow,
+    StockStatus.runningLow => StockStatus.outOfStock,
+    StockStatus.outOfStock => StockStatus.wellStocked,
+    StockStatus.cold => StockStatus.wellStocked,
+  };
 
-  static StockStatus fromDb(String? value) => StockStatus.values
-      .firstWhere((s) => s.dbValue == value, orElse: () => StockStatus.wellStocked);
+  static StockStatus fromDb(String? value) => StockStatus.values.firstWhere(
+    (s) => s.dbValue == value,
+    orElse: () => StockStatus.wellStocked,
+  );
 }
-

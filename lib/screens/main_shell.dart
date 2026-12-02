@@ -18,8 +18,9 @@ class MainShell extends StatefulWidget {
 
 class _MainShellState extends State<MainShell> {
   int _currentIndex = 0;
-  final ValueNotifier<StockSegment> _stockSegment =
-      ValueNotifier<StockSegment>(StockSegment.shelf);
+  final ValueNotifier<StockSegment> _stockSegment = ValueNotifier<StockSegment>(
+    StockSegment.shelf,
+  );
   bool _showBackupBanner = false;
 
   @override
@@ -50,12 +51,14 @@ class _MainShellState extends State<MainShell> {
           if (_showBackupBanner)
             MaterialBanner(
               content: const Text(
-                  'No recent backup. Export one to keep your data safe.'),
+                'No recent backup. Export one to keep your data safe.',
+              ),
               leading: const Icon(Icons.backup_outlined),
               actions: [
                 TextButton(
                   onPressed: () {
                     setState(() {
+                      _screens[2] = SettingsScreen(focusBackup: true);
                       _currentIndex = 2;
                       _showBackupBanner = false;
                     });
@@ -109,6 +112,7 @@ class _MainShellState extends State<MainShell> {
   Widget? _buildFab(BuildContext context, int index) {
     if (index == 0) {
       return FloatingActionButton(
+        tooltip: 'Add credit',
         onPressed: () {
           final provider = context.read<TransactionsProvider>();
           showModalBottomSheet(

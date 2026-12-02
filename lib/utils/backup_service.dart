@@ -26,7 +26,8 @@ class BackupService {
     final jsonString = const JsonEncoder.withIndent('  ').convert(data);
     final dir = await getApplicationDocumentsDirectory();
     final file = File(
-        '${dir.path}/${buildBackupFileName(DateTime.now(), 'json')}');
+      '${dir.path}/${buildBackupFileName(DateTime.now(), 'json')}',
+    );
     await file.writeAsString(jsonString);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_lastBackupKey, DateTime.now().toIso8601String());
@@ -40,7 +41,8 @@ class BackupService {
     await helper.checkpoint();
     final dir = await getApplicationDocumentsDirectory();
     final dest = File(
-        '${dir.path}/${buildBackupFileName(DateTime.now(), 'db')}');
+      '${dir.path}/${buildBackupFileName(DateTime.now(), 'db')}',
+    );
     await src.copy(dest.path);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_lastBackupKey, DateTime.now().toIso8601String());
@@ -59,7 +61,9 @@ class BackupService {
   /// Picks a JSON backup and imports it. Returns an error message, or null.
   static Future<String?> pickAndImportJson() async {
     final result = await FilePicker.platform.pickFiles(type: FileType.any);
-    final path = (result == null || result.files.isEmpty) ? null : result.files.first.path;
+    final path = (result == null || result.files.isEmpty)
+        ? null
+        : result.files.first.path;
     if (path == null) return null;
     try {
       if (path.toLowerCase().endsWith('.db')) {
@@ -76,7 +80,9 @@ class BackupService {
 
   static Future<String?> pickAndRestoreRawDb() async {
     final result = await FilePicker.platform.pickFiles(type: FileType.any);
-    final path = (result == null || result.files.isEmpty) ? null : result.files.first.path;
+    final path = (result == null || result.files.isEmpty)
+        ? null
+        : result.files.first.path;
     if (path == null) return null;
     try {
       if (!path.toLowerCase().endsWith('.db')) {
@@ -104,9 +110,10 @@ class BackupService {
   static Future<bool> shouldShowBanner() async {
     final prefs = await SharedPreferences.getInstance();
     final dismissedRaw = prefs.getString(_dismissedKey);
-    final dismissed = dismissedRaw == null ? null : DateTime.tryParse(dismissedRaw);
-    if (dismissed != null &&
-        DateTime.now().difference(dismissed).inDays < 7) {
+    final dismissed = dismissedRaw == null
+        ? null
+        : DateTime.tryParse(dismissedRaw);
+    if (dismissed != null && DateTime.now().difference(dismissed).inDays < 7) {
       return false;
     }
     final last = await lastBackupAt();

@@ -39,7 +39,8 @@ class _StockWatchScreenState extends State<StockWatchScreen> {
     return Consumer<InventoryProvider>(
       builder: (context, inv, _) {
         final items = inv.filteredItems;
-        final showAzStrip = true; // always show A-Z for findability, even in urgent
+        final showAzStrip =
+            true; // always show A-Z for findability, even in urgent
         final lowOutCount = inv.shoppingList.length;
         final coldCount = inv.items
             .where((i) => i.stockStatus == StockStatus.cold)
@@ -58,8 +59,10 @@ class _StockWatchScreenState extends State<StockWatchScreen> {
                     height: 44,
                     child: ListView(
                       scrollDirection: Axis.horizontal,
-                      padding:
-                          const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
                       children: [
                         for (final f in collapsedFilters)
                           Padding(
@@ -67,7 +70,8 @@ class _StockWatchScreenState extends State<StockWatchScreen> {
                             child: ChoiceChip(
                               label: Text(switch (f) {
                                 StockFilter.all => 'All',
-                                StockFilter.lowOrOut => 'Low / Out ($lowOutCount)',
+                                StockFilter.lowOrOut =>
+                                  'Low / Out ($lowOutCount)',
                                 StockFilter.cold => 'Archived ($coldCount)',
                                 _ => 'Retail',
                               }),
@@ -83,7 +87,8 @@ class _StockWatchScreenState extends State<StockWatchScreen> {
                   tooltip: 'More filters',
                   icon: Icon(
                     Icons.filter_alt_outlined,
-                    color: inv.filter == StockFilter.retail ||
+                    color:
+                        inv.filter == StockFilter.retail ||
                             inv.filter == StockFilter.ingredients
                         ? Colors.teal.shade700
                         : null,
@@ -91,10 +96,13 @@ class _StockWatchScreenState extends State<StockWatchScreen> {
                   onSelected: inv.setFilter,
                   itemBuilder: (context) => const [
                     PopupMenuItem(
-                        value: StockFilter.retail, child: Text('Retail items')),
+                      value: StockFilter.retail,
+                      child: Text('Retail items'),
+                    ),
                     PopupMenuItem(
-                        value: StockFilter.ingredients,
-                        child: Text('Ingredients')),
+                      value: StockFilter.ingredients,
+                      child: Text('Ingredients'),
+                    ),
                   ],
                 ),
                 Tooltip(
@@ -103,11 +111,11 @@ class _StockWatchScreenState extends State<StockWatchScreen> {
                       : 'Sorted: urgent first',
                   child: IconButton(
                     tooltip: 'Toggle sort',
-                    onPressed: () => context
-                        .read<InventoryProvider>()
-                        .setSort(inv.sort == ShelfSort.alpha
-                            ? ShelfSort.urgent
-                            : ShelfSort.alpha),
+                    onPressed: () => context.read<InventoryProvider>().setSort(
+                      inv.sort == ShelfSort.alpha
+                          ? ShelfSort.urgent
+                          : ShelfSort.alpha,
+                    ),
                     icon: Icon(
                       inv.sort == ShelfSort.alpha
                           ? Icons.sort_by_alpha
@@ -128,21 +136,26 @@ class _StockWatchScreenState extends State<StockWatchScreen> {
                           final sorted = items;
                           final offsets = inv.sort == ShelfSort.alpha
                               ? AlphabetStrip.letterOffsets(
-                                  sorted.map((i) => i.name).toList())
+                                  sorted.map((i) => i.name).toList(),
+                                )
                               : const <String, int>{};
                           return Stack(
                             children: [
                               GridView.builder(
                                 controller: _scroll,
-                                padding:
-                                    const EdgeInsets.fromLTRB(10, 4, 30, 90),
+                                padding: const EdgeInsets.fromLTRB(
+                                  10,
+                                  4,
+                                  30,
+                                  90,
+                                ),
                                 gridDelegate:
                                     const SliverGridDelegateWithMaxCrossAxisExtent(
-                                  maxCrossAxisExtent: 145,
-                                  mainAxisSpacing: 6,
-                                  crossAxisSpacing: 6,
-                                  childAspectRatio: 0.95,
-                                ),
+                                      maxCrossAxisExtent: 145,
+                                      mainAxisSpacing: 6,
+                                      crossAxisSpacing: 6,
+                                      childAspectRatio: 0.95,
+                                    ),
                                 itemCount: sorted.length,
                                 itemBuilder: (context, i) => _ItemCard(
                                   item: sorted[i],
@@ -152,36 +165,39 @@ class _StockWatchScreenState extends State<StockWatchScreen> {
                                 ),
                               ),
                               if (showAzStrip)
-                              Positioned(
-                                right: 2,
-                                top: 0,
-                                bottom: 90,
-                                child: Center(
-                                  child: AlphabetStrip(
-                                    letters: offsets.keys.toList(),
-                                    onLetter: (l) {
-                                      final target = AlphabetStrip
-                                          .gridScrollOffsetFor(
-                                        itemIndex: offsets[l]!,
-                                        availableWidth: cons.maxWidth,
-                                        horizontalPadding: 40,
-                                        maxCrossAxisExtent: 145,
-                                        crossAxisSpacing: 6,
-                                        mainAxisSpacing: 6,
-                                        childAspectRatio: 0.95,
-                                        leadingVerticalInset: 4,
-                                      );
-                                      _scroll.animateTo(
-                                        target.clamp(0.0,
-                                            _scroll.position.maxScrollExtent),
-                                        duration:
-                                            const Duration(milliseconds: 250),
-                                        curve: Curves.easeInOut,
-                                      );
-                                    },
+                                Positioned(
+                                  right: 2,
+                                  top: 0,
+                                  bottom: 90,
+                                  child: Center(
+                                    child: AlphabetStrip(
+                                      letters: offsets.keys.toList(),
+                                      onLetter: (l) {
+                                        final target =
+                                            AlphabetStrip.gridScrollOffsetFor(
+                                              itemIndex: offsets[l]!,
+                                              availableWidth: cons.maxWidth,
+                                              horizontalPadding: 40,
+                                              maxCrossAxisExtent: 145,
+                                              crossAxisSpacing: 6,
+                                              mainAxisSpacing: 6,
+                                              childAspectRatio: 0.95,
+                                              leadingVerticalInset: 4,
+                                            );
+                                        _scroll.animateTo(
+                                          target.clamp(
+                                            0.0,
+                                            _scroll.position.maxScrollExtent,
+                                          ),
+                                          duration: const Duration(
+                                            milliseconds: 250,
+                                          ),
+                                          curve: Curves.easeInOut,
+                                        );
+                                      },
+                                    ),
                                   ),
                                 ),
-                              ),
                             ],
                           );
                         },
@@ -202,7 +218,11 @@ class _StockWatchScreenState extends State<StockWatchScreen> {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(Icons.inventory_2_outlined, size: 64, color: Colors.grey.shade400),
+          Icon(
+            Icons.inventory_2_outlined,
+            size: 64,
+            color: Colors.grey.shade400,
+          ),
           const SizedBox(height: 16),
           Text(
             inv.filter == StockFilter.all
@@ -214,13 +234,13 @@ class _StockWatchScreenState extends State<StockWatchScreen> {
           const SizedBox(height: 12),
           FilledButton.icon(
             style: FilledButton.styleFrom(backgroundColor: Colors.teal),
-            icon: Icon(inv.filter == StockFilter.all
-                ? Icons.add
-                : Icons.filter_alt_off,
-                size: 18),
-            label: Text(inv.filter == StockFilter.all
-                ? 'Add item'
-                : 'Clear filter'),
+            icon: Icon(
+              inv.filter == StockFilter.all ? Icons.add : Icons.filter_alt_off,
+              size: 18,
+            ),
+            label: Text(
+              inv.filter == StockFilter.all ? 'Add item' : 'Clear filter',
+            ),
             onPressed: () {
               if (inv.filter != StockFilter.all) {
                 inv.setFilter(StockFilter.all);
@@ -256,19 +276,22 @@ class _StockWatchScreenState extends State<StockWatchScreen> {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-              child: Text(item.name,
-                  style: const TextStyle(
-                      fontSize: 18, fontWeight: FontWeight.bold)),
+              child: Text(
+                item.name,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
             ),
             for (final status in [
               StockStatus.wellStocked,
               StockStatus.runningLow,
-              StockStatus.outOfStock
+              StockStatus.outOfStock,
             ])
               ListTile(
                 dense: true,
-                leading: Icon(Icons.circle,
-                    size: 12, color: status.color),
+                leading: Icon(Icons.circle, size: 12, color: status.color),
                 title: Text(status.label),
                 trailing: item.stockStatus == status
                     ? const Icon(Icons.check, size: 18, color: Colors.teal)
@@ -280,8 +303,7 @@ class _StockWatchScreenState extends State<StockWatchScreen> {
               ),
             const Divider(height: 1),
             ListTile(
-              leading: const Icon(Icons.restore,
-                  size: 20, color: Colors.teal),
+              leading: const Icon(Icons.restore, size: 20, color: Colors.teal),
               title: const Text('Restocked - back to Well Stocked'),
               subtitle: const Text('Marks bought and stamps the date'),
               onTap: () {
@@ -290,10 +312,15 @@ class _StockWatchScreenState extends State<StockWatchScreen> {
               },
             ),
             ListTile(
-              leading: Icon(Icons.archive_outlined,
-                  size: 20, color: StockStatus.cold.color),
+              leading: Icon(
+                Icons.archive_outlined,
+                size: 20,
+                color: StockStatus.cold.color,
+              ),
               title: Text(StockStatus.cold.label),
-              subtitle: const Text('Hidden from Shopping — for discontinued items'),
+              subtitle: const Text(
+                'Hidden from Shopping — for discontinued items',
+              ),
               trailing: item.stockStatus == StockStatus.cold
                   ? const Icon(Icons.check, size: 18, color: Colors.teal)
                   : null,
@@ -303,15 +330,18 @@ class _StockWatchScreenState extends State<StockWatchScreen> {
                   builder: (dialogCtx) => AlertDialog(
                     title: const Text('Archive this item?'),
                     content: Text(
-                        '"${item.name}" will be hidden from Shopping. '
-                        'Its past receipts stay unchanged.'),
+                      '"${item.name}" will be hidden from Shopping. '
+                      'Its past receipts stay unchanged.',
+                    ),
                     actions: [
                       TextButton(
-                          onPressed: () => Navigator.pop(dialogCtx, false),
-                          child: const Text('Cancel')),
+                        onPressed: () => Navigator.pop(dialogCtx, false),
+                        child: const Text('Cancel'),
+                      ),
                       FilledButton(
-                          onPressed: () => Navigator.pop(dialogCtx, true),
-                          child: const Text('Archive')),
+                        onPressed: () => Navigator.pop(dialogCtx, true),
+                        child: const Text('Archive'),
+                      ),
                     ],
                   ),
                 );
@@ -321,8 +351,11 @@ class _StockWatchScreenState extends State<StockWatchScreen> {
               },
             ),
             ListTile(
-              leading: const Icon(Icons.remove_shopping_cart_outlined,
-                  size: 20, color: Colors.orange),
+              leading: const Icon(
+                Icons.remove_shopping_cart_outlined,
+                size: 20,
+                color: Colors.orange,
+              ),
               title: const Text('Log loss / spoilage'),
               subtitle: const Text('Records a loss and marks the item Out'),
               onTap: () {
@@ -331,8 +364,7 @@ class _StockWatchScreenState extends State<StockWatchScreen> {
               },
             ),
             ListTile(
-              leading:
-                  const Icon(Icons.edit_outlined, size: 20),
+              leading: const Icon(Icons.edit_outlined, size: 20),
               title: const Text('Edit details'),
               onTap: () {
                 Navigator.pop(ctx);
@@ -346,60 +378,37 @@ class _StockWatchScreenState extends State<StockWatchScreen> {
   }
 
   Future<void> _logLoss(BuildContext context, Item item) async {
-    final value = TextEditingController(
-        text: item.price > 0 ? formatMinorPlain(item.price) : '');
-    final note = TextEditingController();
-    final inv = context.read<InventoryProvider>();
-    final messenger = ScaffoldMessenger.of(context);
-    final confirmed = await showDialog<bool>(
+    final result = await showModalBottomSheet<Map<String, String>>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        scrollable: true,
-        title: Text('Log loss: ${item.name}'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: value,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                labelText: 'Estimated value (₱)',
-                prefixText: '₱ ',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: note,
-              decoration: const InputDecoration(
-                labelText: 'Note (optional)',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Log loss')),
-        ],
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
+      builder: (_) => _SpoilageSheet(item: item),
     );
-    final minor = parseMajorToMinor(value.text) ?? 0;
-    final noteText = note.text.trim();
-    value.dispose();
-    note.dispose();
-    if (confirmed != true) return;
+    if (result == null) return;
+    final minor = parseMajorToMinor(result['value'] ?? '') ?? 0;
+    final noteText = (result['note'] ?? '').trim();
+    if (!context.mounted) return;
     if (minor <= 0) {
-      messenger.showSnackBar(
-          const SnackBar(content: Text('Enter the estimated value')));
+      showAutoDismissSnackBar(
+        ScaffoldMessenger.of(context),
+        message: 'Enter the estimated value',
+      );
       return;
     }
-    await inv.logSpoilage(item.id!, minor, noteText.isEmpty ? null : noteText);
-    messenger.showSnackBar(SnackBar(content: Text('Loss logged for ${item.name}')));
+    await context.read<InventoryProvider>().logSpoilage(
+      item.id!,
+      minor,
+      noteText.isEmpty ? null : noteText,
+    );
+    if (context.mounted) {
+      showAutoDismissSnackBar(
+        ScaffoldMessenger.of(context),
+        message: 'Loss logged for ${item.name}',
+      );
+    }
   }
 
   void _openEditor(BuildContext context, Item item) {
@@ -462,7 +471,10 @@ class _ItemCard extends StatelessWidget {
             message: '${item.name} → ${next.label}',
             action: SnackBarAction(
               label: 'Undo',
-              onPressed: () => context.read<InventoryProvider>().setStockStatus(item.id!, prev),
+              onPressed: () => context.read<InventoryProvider>().setStockStatus(
+                item.id!,
+                prev,
+              ),
             ),
           );
         },
@@ -488,7 +500,11 @@ class _ItemCard extends StatelessWidget {
                           ),
                         ),
                         if (item.usageType != UsageType.retailOnly)
-                          Icon(item.usageType.icon, size: 14, color: Colors.grey),
+                          Icon(
+                            item.usageType.icon,
+                            size: 14,
+                            color: Colors.grey,
+                          ),
                       ],
                     ),
                     if (showPrice) ...[
@@ -497,7 +513,10 @@ class _ItemCard extends StatelessWidget {
                         formatCurrency(item.price),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: Colors.grey.shade600,
+                        ),
                       ),
                     ],
                     const Spacer(),
@@ -510,7 +529,11 @@ class _ItemCard extends StatelessWidget {
                             stamp.isEmpty ? statusLabel : '$statusLabel $stamp',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 12, color: statusColor, fontWeight: FontWeight.w600),
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: statusColor,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
                       ],
@@ -518,10 +541,19 @@ class _ItemCard extends StatelessWidget {
                     const SizedBox(height: 3),
                     Row(
                       children: [
-                        Icon(Icons.touch_app, size: 10, color: Colors.grey.shade400),
+                        Icon(
+                          Icons.touch_app,
+                          size: 10,
+                          color: Colors.grey.shade400,
+                        ),
                         const SizedBox(width: 3),
-                        Text('Tap to cycle',
-                            style: TextStyle(fontSize: 10, color: Colors.grey.shade400)),
+                        Text(
+                          'Tap to cycle',
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: Colors.grey.shade400,
+                          ),
+                        ),
                       ],
                     ),
                   ],
@@ -544,13 +576,23 @@ Widget _statusChip(String label, Color color, String hint) {
       borderRadius: BorderRadius.circular(20),
       border: Border.all(color: color),
     ),
-    child: Row(mainAxisSize: MainAxisSize.min, children: [
-      Icon(Icons.circle, size: 9, color: color),
-      const SizedBox(width: 6),
-      Text(label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: color)),
-      const SizedBox(width: 6),
-      Text(hint, style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
-    ]),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.circle, size: 9, color: color),
+        const SizedBox(width: 6),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: color,
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(hint, style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+      ],
+    ),
   );
 }
 
@@ -566,12 +608,15 @@ class _ItemEditorSheet extends StatefulWidget {
 class _ItemEditorSheetState extends State<_ItemEditorSheet> {
   late UsageType _usageType = widget.item.usageType;
   late StockStatus _stockStatus = widget.item.stockStatus;
-  late final TextEditingController _name =
-      TextEditingController(text: widget.item.name);
-  late final TextEditingController _notes =
-      TextEditingController(text: widget.item.notes ?? '');
-  late final TextEditingController _price =
-      TextEditingController(text: formatMinorPlain(widget.item.price));
+  late final TextEditingController _name = TextEditingController(
+    text: widget.item.name,
+  );
+  late final TextEditingController _notes = TextEditingController(
+    text: widget.item.notes ?? '',
+  );
+  late final TextEditingController _price = TextEditingController(
+    text: formatMinorPlain(widget.item.price),
+  );
   String? _nameError;
   bool _saving = false;
 
@@ -599,22 +644,27 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
     final statusChanged = _stockStatus != widget.item.stockStatus;
     final nowIso = statusChanged ? DateTime.now().toIso8601String() : null;
     final error = await context.read<InventoryProvider>().updateItem(
-          widget.item.copyWith(
-            name: newName,
-            price: price ?? 0,
-            usageType: _usageType,
-            stockStatus: _stockStatus,
-            notes: _notes.text.trim().isEmpty ? null : _notes.text.trim(),
-            clearNotes: _notes.text.trim().isEmpty,
-            lastStatusUpdated: nowIso,
-            lastRestocked: (_stockStatus == StockStatus.wellStocked && statusChanged) ? nowIso : null,
-          ),
-        );
+      widget.item.copyWith(
+        name: newName,
+        price: price ?? 0,
+        usageType: _usageType,
+        stockStatus: _stockStatus,
+        notes: _notes.text.trim().isEmpty ? null : _notes.text.trim(),
+        clearNotes: _notes.text.trim().isEmpty,
+        lastStatusUpdated: nowIso,
+        lastRestocked:
+            (_stockStatus == StockStatus.wellStocked && statusChanged)
+            ? nowIso
+            : null,
+      ),
+    );
     if (!mounted) return;
     setState(() => _saving = false);
     if (error != null) {
       setState(() => _nameError = error);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error)));
       return;
     }
     if (mounted) Navigator.pop(context);
@@ -638,8 +688,10 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
               children: [
                 const Icon(Icons.edit_outlined, size: 20, color: Colors.teal),
                 const SizedBox(width: 8),
-                const Text('Edit Item',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                const Text(
+                  'Edit Item',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                ),
               ],
             ),
             const SizedBox(height: 12),
@@ -665,15 +717,18 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
             if (_usageType == UsageType.ingredientOnly) ...[
               Padding(
                 padding: const EdgeInsets.only(bottom: 4),
-                child: Text('Not sold directly - no selling price needed.',
-                    style: TextStyle(fontSize: 13, color: Colors.grey.shade600)),
+                child: Text(
+                  'Not sold directly - no selling price needed.',
+                  style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+                ),
               ),
             ] else ...[
               const SizedBox(height: 12),
               TextField(
                 controller: _price,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
                 decoration: const InputDecoration(
                   labelText: 'Selling Price (₱)',
                   prefixText: '₱ ',
@@ -685,28 +740,39 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
             const SizedBox(height: 12),
             SegmentedButton<UsageType>(
               segments: const [
-                ButtonSegment(value: UsageType.retailOnly, label: Text('Retail')),
-                ButtonSegment(value: UsageType.ingredientOnly, label: Text('Ingredient')),
+                ButtonSegment(
+                  value: UsageType.retailOnly,
+                  label: Text('Retail'),
+                ),
+                ButtonSegment(
+                  value: UsageType.ingredientOnly,
+                  label: Text('Ingredient'),
+                ),
                 ButtonSegment(value: UsageType.both, label: Text('Both')),
               ],
               selected: {_usageType},
-              onSelectionChanged: (s) =>
-                  setState(() => _usageType = s.first),
+              onSelectionChanged: (s) => setState(() => _usageType = s.first),
             ),
             const SizedBox(height: 6),
-            Row(children: [
-              const SizedBox(
+            Row(
+              children: [
+                const SizedBox(
                   width: 92,
-                  child: Text('Shelf:', style: TextStyle(fontSize: 13))),
-              Expanded(
-                child: GestureDetector(
-                  onTap: () =>
-                      setState(() => _stockStatus = _stockStatus.next()),
-                  child: _statusChip(_stockStatus.label, _stockStatus.color,
-                      'tap to change'),
+                  child: Text('Shelf:', style: TextStyle(fontSize: 13)),
                 ),
-              ),
-            ]),
+                Expanded(
+                  child: GestureDetector(
+                    onTap: () =>
+                        setState(() => _stockStatus = _stockStatus.next()),
+                    child: _statusChip(
+                      _stockStatus.label,
+                      _stockStatus.color,
+                      'tap to change',
+                    ),
+                  ),
+                ),
+              ],
+            ),
             const SizedBox(height: 10),
             TextField(
               controller: _notes,
@@ -729,12 +795,111 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
                       ? const SizedBox(
                           width: 18,
                           height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
                       : const Text('Save'),
                 ),
               ],
             ),
             const SizedBox(height: 12),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Spoilage editor bottom sheet. D-R33: scroll-controlled, safe-area-aware,
+/// and padded by the keyboard inset so the save button stays visible.
+class _SpoilageSheet extends StatefulWidget {
+  final Item item;
+  const _SpoilageSheet({required this.item});
+
+  @override
+  State<_SpoilageSheet> createState() => _SpoilageSheetState();
+}
+
+class _SpoilageSheetState extends State<_SpoilageSheet> {
+  late final TextEditingController _value = TextEditingController(
+    text: widget.item.price > 0 ? formatMinorPlain(widget.item.price) : '',
+  );
+  late final TextEditingController _note = TextEditingController();
+
+  @override
+  void dispose() {
+    _value.dispose();
+    _note.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(
+        left: 16,
+        right: 16,
+        top: 16,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 16,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.report_problem_outlined, color: Colors.orange),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Log loss: ${widget.item.name}',
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  tooltip: 'Close',
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _value,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Estimated value (₱)',
+                prefixText: '₱ ',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _note,
+              decoration: const InputDecoration(
+                labelText: 'Note (optional)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 16),
+            SizedBox(
+              height: 48,
+              child: FilledButton(
+                onPressed: () => Navigator.pop(context, {
+                  'value': _value.text,
+                  'note': _note.text,
+                }),
+                child: const Text('Log loss'),
+              ),
+            ),
           ],
         ),
       ),

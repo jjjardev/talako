@@ -84,21 +84,26 @@ class _AddCreditSheetState extends State<AddCreditSheet> {
     if (!_formKey.currentState!.validate()) return;
     if (!_cashSale && _customerController.text.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Enter a customer name or mark it already paid')));
+        const SnackBar(
+          content: Text('Enter a customer name or mark it already paid'),
+        ),
+      );
       return;
     }
 
     if (_items.any((i) => i.itemName.trim().isNotEmpty && i.price < 0)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Price cannot be negative')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Price cannot be negative')));
       return;
     }
     final validItems = _items
         .where((i) => i.itemName.trim().isNotEmpty && i.price >= 0)
         .toList();
     if (validItems.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Add at least one item')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Add at least one item')));
       return;
     }
 
@@ -107,12 +112,14 @@ class _AddCreditSheetState extends State<AddCreditSheet> {
     final provider = context.read<CustomersProvider>();
     int? customerId;
     if (!_cashSale) {
-      final customer =
-          await provider.getOrCreateCustomer(_customerController.text.trim());
+      final customer = await provider.getOrCreateCustomer(
+        _customerController.text.trim(),
+      );
       if (!mounted) return;
       if (customer == null || customer.id == null) {
         ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Failed to create customer')));
+          const SnackBar(content: Text('Failed to create customer')),
+        );
         setState(() => _saving = false);
         return;
       }
@@ -125,10 +132,13 @@ class _AddCreditSheetState extends State<AddCreditSheet> {
 
     final txnProvider = context.read<TransactionsProvider>();
     try {
-      final txnId =
-          await txnProvider.addTransactionWithItemNames(
-              customerId, itemNames, quantities, prices,
-              isCashSale: _cashSale);
+      final txnId = await txnProvider.addTransactionWithItemNames(
+        customerId,
+        itemNames,
+        quantities,
+        prices,
+        isCashSale: _cashSale,
+      );
       if (mounted) {
         setState(() => _saving = false);
         // Capture everything needed before popping - after Navigator.pop
@@ -143,10 +153,17 @@ class _AddCreditSheetState extends State<AddCreditSheet> {
             label: 'Undo',
             onPressed: () async {
               messenger.clearSnackBars();
-              final removed = await txnProvider.deleteTransaction(txnId);
+              // Cash sales start fully paid; credits start unpaid.
+              final expectedPaid = _cashSale ? _total : 0;
+              final removed = await txnProvider.deleteTransactionIfUnchanged(
+                txnId,
+                expectedPaid,
+              );
               if (!removed) {
-                showAutoDismissSnackBar(messenger,
-                    message: 'Undo failed. Please delete the receipt manually.');
+                showAutoDismissSnackBar(
+                  messenger,
+                  message: 'Receipt changed — undo unavailable.',
+                );
               }
             },
           ),
@@ -158,7 +175,9 @@ class _AddCreditSheetState extends State<AddCreditSheet> {
       logError('add-credit', e, s);
       if (mounted) {
         setState(() => _saving = false);
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Failed: $e')));
       }
     }
   }
@@ -174,25 +193,29 @@ class _AddCreditSheetState extends State<AddCreditSheet> {
     try {
       if (inv.items.isEmpty) return; // inventory never scanned - stay silent
       final oos = inv.items
-          .where((i) =>
-              i.stockStatus == StockStatus.outOfStock &&
-              soldNames.any((s) => s.toLowerCase() == i.name.toLowerCase()))
+          .where(
+            (i) =>
+                i.stockStatus == StockStatus.outOfStock &&
+                soldNames.any((s) => s.toLowerCase() == i.name.toLowerCase()),
+          )
           .toList();
       if (oos.isEmpty || oos.first.id == null) return;
       final target = inv.itemById(oos.first.id!);
       if (target == null) return;
-      messenger.showSnackBar(SnackBar(
-        duration: const Duration(seconds: 5),
-        content: Text('${target.name} was marked Out of Stock'),
-        action: SnackBarAction(
-          label: 'Back in stock',
-          onPressed: () async {
-            await inv.updateItem(
-              target.copyWith(stockStatus: StockStatus.wellStocked),
-            );
-          },
+      messenger.showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 5),
+          content: Text('${target.name} was marked Out of Stock'),
+          action: SnackBarAction(
+            label: 'Back in stock',
+            onPressed: () async {
+              await inv.updateItem(
+                target.copyWith(stockStatus: StockStatus.wellStocked),
+              );
+            },
+          ),
         ),
-      ));
+      );
     } catch (e) {
       logError('oos-nudge', e);
     }
@@ -217,8 +240,13 @@ class _AddCreditSheetState extends State<AddCreditSheet> {
               children: [
                 const Icon(Icons.add_circle_outline, size: 24),
                 const SizedBox(width: 8),
-                Text(_cashSale ? 'New Sale' : 'New Credit',
-                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                Text(
+                  _cashSale ? 'New Sale' : 'New Credit',
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
                 const Spacer(),
                 IconButton(
                   icon: const Icon(Icons.close),
@@ -231,7 +259,9 @@ class _AddCreditSheetState extends State<AddCreditSheet> {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Already paid'),
-              subtitle: const Text('Cash sale - does not appear in the Credit Book'),
+              subtitle: const Text(
+                'Cash sale - does not appear in the Credit Book',
+              ),
               value: _cashSale,
               onChanged: (v) => setState(() => _cashSale = v),
             ),
@@ -239,11 +269,15 @@ class _AddCreditSheetState extends State<AddCreditSheet> {
             Autocomplete<String>(
               optionsBuilder: (textEditingValue) {
                 if (textEditingValue.text.isEmpty) return [];
-                return _customerSuggestions.where((s) =>
-                  s.toLowerCase().contains(textEditingValue.text.toLowerCase()));
+                return _customerSuggestions.where(
+                  (s) => s.toLowerCase().contains(
+                    textEditingValue.text.toLowerCase(),
+                  ),
+                );
               },
               fieldViewBuilder: (context, controller, focusNode, onSubmitted) {
-                if (_customerController.text.isNotEmpty && controller.text.isEmpty) {
+                if (_customerController.text.isNotEmpty &&
+                    controller.text.isEmpty) {
                   controller.text = _customerController.text;
                 }
                 return TextFormField(
@@ -263,7 +297,10 @@ class _AddCreditSheetState extends State<AddCreditSheet> {
               },
             ),
             const SizedBox(height: 4),
-            const Text('Items', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
+            const Text(
+              'Items',
+              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
+            ),
             const SizedBox(height: 8),
             Expanded(
               child: Scrollbar(
@@ -297,10 +334,17 @@ class _AddCreditSheetState extends State<AddCreditSheet> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text('Total:', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                const Text(
+                  'Total:',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                ),
                 Text(
                   formatCurrency(_total),
-                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.teal),
+                  style: const TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.teal,
+                  ),
                 ),
               ],
             ),
@@ -312,12 +356,23 @@ class _AddCreditSheetState extends State<AddCreditSheet> {
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.teal,
                   foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
                 ),
                 child: _saving
-                    ? const SizedBox(height: 24, width: 24, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                    : Text(_cashSale ? 'Save Sale' : 'Save Credit',
-                        style: const TextStyle(fontSize: 18)),
+                    ? const SizedBox(
+                        height: 24,
+                        width: 24,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : Text(
+                        _cashSale ? 'Save Sale' : 'Save Credit',
+                        style: const TextStyle(fontSize: 18),
+                      ),
               ),
             ),
             const SizedBox(height: 16),
@@ -342,28 +397,36 @@ class _AddCreditSheetState extends State<AddCreditSheet> {
                   child: Autocomplete<String>(
                     optionsBuilder: (textEditingValue) {
                       if (textEditingValue.text.isEmpty) return [];
-                      return _itemSuggestions.where((s) =>
-                        s.toLowerCase().contains(textEditingValue.text.toLowerCase()));
-                    },
-                    fieldViewBuilder: (context, controller, focusNode, onSubmitted) {
-                      if (item.nameController.text.isNotEmpty && controller.text.isEmpty) {
-                        controller.text = item.nameController.text;
-                      }
-                      return TextFormField(
-                        controller: controller,
-                        focusNode: focusNode,
-                        decoration: const InputDecoration(
-                          labelText: 'Item',
-                          border: OutlineInputBorder(),
-                          isDense: true,
-                          contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                      return _itemSuggestions.where(
+                        (s) => s.toLowerCase().contains(
+                          textEditingValue.text.toLowerCase(),
                         ),
-                        onChanged: (v) {
-                          item.itemName = v;
-                          _autofillPrice(item, v);
-                        },
                       );
                     },
+                    fieldViewBuilder:
+                        (context, controller, focusNode, onSubmitted) {
+                          if (item.nameController.text.isNotEmpty &&
+                              controller.text.isEmpty) {
+                            controller.text = item.nameController.text;
+                          }
+                          return TextFormField(
+                            controller: controller,
+                            focusNode: focusNode,
+                            decoration: const InputDecoration(
+                              labelText: 'Item',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                              contentPadding: EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 10,
+                              ),
+                            ),
+                            onChanged: (v) {
+                              item.itemName = v;
+                              _autofillPrice(item, v);
+                            },
+                          );
+                        },
                     onSelected: (v) {
                       item.itemName = v;
                       item.nameController.text = v;
@@ -379,18 +442,28 @@ class _AddCreditSheetState extends State<AddCreditSheet> {
                       IconButton(
                         icon: const Icon(Icons.remove_circle_outline, size: 20),
                         tooltip: 'Decrease quantity',
-                        constraints:
-                            const BoxConstraints(minWidth: 40, minHeight: 40),
+                        constraints: const BoxConstraints(
+                          minWidth: 48,
+                          minHeight: 48,
+                        ),
                         onPressed: item.quantity > 1
                             ? () => setState(() => item.quantity--)
                             : null,
                       ),
-                      Text('${item.quantity}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                      Text(
+                        '${item.quantity}',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
                       IconButton(
                         icon: const Icon(Icons.add_circle_outline, size: 20),
                         tooltip: 'Increase quantity',
-                        constraints:
-                            const BoxConstraints(minWidth: 40, minHeight: 40),
+                        constraints: const BoxConstraints(
+                          minWidth: 48,
+                          minHeight: 48,
+                        ),
                         onPressed: () => setState(() => item.quantity++),
                       ),
                     ],
@@ -409,13 +482,17 @@ class _AddCreditSheetState extends State<AddCreditSheet> {
                       border: const OutlineInputBorder(),
                       isDense: true,
                       contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 10),
+                        horizontal: 8,
+                        vertical: 10,
+                      ),
                       prefixText: '₱ ',
                       errorText: item.price < 0
                           ? 'Price cannot be negative'
                           : null,
                     ),
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
                     onChanged: (v) {
                       // Manual edits win - autofill never overwrites these.
                       item.priceTouched = true;
@@ -429,15 +506,25 @@ class _AddCreditSheetState extends State<AddCreditSheet> {
                   width: 80,
                   child: Text(
                     formatCurrency(item.quantity * item.price),
-                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
                     textAlign: TextAlign.right,
                   ),
                 ),
                 if (_items.length > 1)
                   IconButton(
-                    icon: const Icon(Icons.delete_outline, color: Colors.red, size: 20),
+                    icon: const Icon(
+                      Icons.delete_outline,
+                      color: Colors.red,
+                      size: 20,
+                    ),
                     tooltip: 'Remove item',
-                    constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                    constraints: const BoxConstraints(
+                      minWidth: 44,
+                      minHeight: 44,
+                    ),
                     onPressed: () => setState(() => _items.remove(item)),
                   ),
               ],
@@ -455,6 +542,7 @@ class _LineItem {
   String itemName = '';
   int quantity = 1;
   int price = 0;
+
   /// True once the user types a price manually - autofill then backs off.
   bool priceTouched = false;
   final TextEditingController nameController = TextEditingController();

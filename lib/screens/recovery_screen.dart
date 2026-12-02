@@ -30,13 +30,15 @@ class _RecoveryScreenState extends State<RecoveryScreen> {
       final stamp = DateTime.now().millisecondsSinceEpoch;
       final dest = File('${dir.path}/talako_corrupt_$stamp.db');
       await src.copy(dest.path);
-      await Share.shareXFiles([XFile(dest.path)],
-          subject: 'TalaKo Corrupt Database');
+      await Share.shareXFiles([
+        XFile(dest.path),
+      ], subject: 'TalaKo Corrupt Database');
     } catch (e, s) {
       logError('recovery-export', e, s);
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Export failed: $e')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Export failed: $e')));
       }
     }
     if (mounted) setState(() => _busy = false);
@@ -48,14 +50,17 @@ class _RecoveryScreenState extends State<RecoveryScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('Restore database?'),
         content: const Text(
-            'The current file will be replaced by the selected .db backup.'),
+          'The current file will be replaced by the selected .db backup.',
+        ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Restore')),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Restore'),
+          ),
         ],
       ),
     );
@@ -65,8 +70,9 @@ class _RecoveryScreenState extends State<RecoveryScreen> {
     if (!mounted) return;
     setState(() => _busy = false);
     if (error != null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(error)));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error)));
       return;
     }
     widget.onRetry();
@@ -82,12 +88,17 @@ class _RecoveryScreenState extends State<RecoveryScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.warning_amber_rounded,
-                  size: 72, color: Colors.orange.shade700),
+              Icon(
+                Icons.warning_amber_rounded,
+                size: 72,
+                color: Colors.orange.shade700,
+              ),
               const SizedBox(height: 16),
-              const Text('TalaKo could not open the database',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+              const Text(
+                'TalaKo could not open the database',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+              ),
               const SizedBox(height: 8),
               const Text(
                 'The database file was not deleted. Export a copy for '
