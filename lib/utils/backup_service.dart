@@ -7,6 +7,27 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../database/database_helper.dart';
 import 'app_logger.dart';
+import 'snackbars.dart';
+
+/// Outcome of a picker-driven import (B-03): cancel is NOT success.
+enum BackupImportStatus { success, cancelled, error }
+
+class BackupImportOutcome {
+  final BackupImportStatus status;
+  final String? errorMessage;
+  const BackupImportOutcome(this.status, [this.errorMessage]);
+  const BackupImportOutcome.success()
+    : status = BackupImportStatus.success,
+      errorMessage = null;
+  const BackupImportOutcome.cancelled()
+    : status = BackupImportStatus.cancelled,
+      errorMessage = null;
+  BackupImportOutcome.error(String m)
+    : status = BackupImportStatus.error,
+      errorMessage = m;
+  bool get isSuccess => status == BackupImportStatus.success;
+  bool get isCancelled => status == BackupImportStatus.cancelled;
+}
 
 class BackupService {
   static const _lastBackupKey = 'last_backup_at';
@@ -36,14 +57,12 @@ class BackupService {
 
   static Future<File> exportRawDb() async {
     final helper = DatabaseHelper.instance;
-    final src = File(await helper.getDbFilePath());
-    if (!await src.exists()) throw Exception('No database file found');
-    await helper.checkpoint();
     final dir = await getApplicationDocumentsDirectory();
     final dest = File(
       '${dir.path}/${buildBackupFileName(DateTime.now(), 'db')}',
     );
-    await src.copy(dest.path);
+    // A-04: sidecar-safe, checkpoint-verified single-file export.
+    await helper.exportRawDbTo(dest.path);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_lastBackupKey, DateTime.now().toIso8601String());
     return dest;
@@ -58,42 +77,82 @@ class BackupService {
     await prefs.setString(_lastBackupKey, DateTime.now().toIso8601String());
   }
 
-  /// Picks a JSON backup and imports it. Returns an error message, or null.
-  static Future<String?> pickAndImportJson() async {
-    final result = await FilePicker.platform.pickFiles(type: FileType.any);
-    final path = (result == null || result.files.isEmpty)
-        ? null
-        : result.files.first.path;
-    if (path == null) return null;
+  static Future<String?> _pickPath(Future<String?> Function()? override) async {
+    // B-06: picker failures (OEM file managers, activity issues) are caught
+    // by callers via the error outcome instead of crashing async.
+    // file_picker 13: static FilePicker.pickFiles -> List<PlatformFile>.
+    if (override != null) return override();
+    final files = await FilePicker.pickFiles(type: FileType.any);
+    if (files.isEmpty) return null;
+    return files.first.path;
+  }
+
+  /// Picks a JSON/db backup and imports it, distinguishing cancel (B-03).
+  static Future<BackupImportOutcome> pickAndImportJsonDetailed({
+    Future<String?> Function()? pickerOverride,
+  }) async {
+    String? path;
+    try {
+      path = await _pickPath(pickerOverride);
+    } catch (e, s) {
+      logError('import-json-pick', e, s);
+      return BackupImportOutcome.error(
+        'The file picker failed. Please try again.',
+      );
+    }
+    if (path == null) return const BackupImportOutcome.cancelled();
     try {
       if (path.toLowerCase().endsWith('.db')) {
         await DatabaseHelper.instance.restoreRawDatabase(path);
       } else {
         await importJsonFile(path);
       }
-      return null;
+      return const BackupImportOutcome.success();
     } catch (e, s) {
       logError('import-json', e, s);
-      return 'Import failed: $e';
+      return BackupImportOutcome.error(
+        userErrorMessage(e, fallback: 'Import failed. Please try again.'),
+      );
+    }
+  }
+
+  /// Legacy wrapper: error message, or null for success AND cancel.
+  /// Prefer [pickAndImportJsonDetailed] so cancel never reads as success.
+  static Future<String?> pickAndImportJson() async {
+    final outcome = await pickAndImportJsonDetailed();
+    return outcome.errorMessage;
+  }
+
+  static Future<BackupImportOutcome> pickAndRestoreRawDbDetailed({
+    Future<String?> Function()? pickerOverride,
+  }) async {
+    String? path;
+    try {
+      path = await _pickPath(pickerOverride);
+    } catch (e, s) {
+      logError('restore-raw-db-pick', e, s);
+      return BackupImportOutcome.error(
+        'The file picker failed. Please try again.',
+      );
+    }
+    if (path == null) return const BackupImportOutcome.cancelled();
+    try {
+      if (!path.toLowerCase().endsWith('.db')) {
+        return BackupImportOutcome.error('Choose a .db database file');
+      }
+      await DatabaseHelper.instance.restoreRawDatabase(path);
+      return const BackupImportOutcome.success();
+    } catch (e, s) {
+      logError('restore-raw-db', e, s);
+      return BackupImportOutcome.error(
+        userErrorMessage(e, fallback: 'Restore failed. Please try again.'),
+      );
     }
   }
 
   static Future<String?> pickAndRestoreRawDb() async {
-    final result = await FilePicker.platform.pickFiles(type: FileType.any);
-    final path = (result == null || result.files.isEmpty)
-        ? null
-        : result.files.first.path;
-    if (path == null) return null;
-    try {
-      if (!path.toLowerCase().endsWith('.db')) {
-        return 'Choose a .db database file';
-      }
-      await DatabaseHelper.instance.restoreRawDatabase(path);
-      return null;
-    } catch (e, s) {
-      logError('restore-raw-db', e, s);
-      return 'Restore failed: $e';
-    }
+    final outcome = await pickAndRestoreRawDbDetailed();
+    return outcome.errorMessage;
   }
 
   static Future<DateTime?> lastBackupAt() async {

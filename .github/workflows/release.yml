@@ -1,0 +1,40 @@
+name: Release (manual)
+
+# B-24: signed release builds run only when a human dispatches this.
+# Requires repository secrets: TALAKO_RELEASE_KEYSTORE (base64),
+# TALAKO_RELEASE_KEYSTORE_PASSWORD, TALAKO_RELEASE_KEY_ALIAS,
+# TALAKO_RELEASE_KEY_PASSWORD.
+on:
+  workflow_dispatch:
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.41.7'
+          channel: stable
+          cache: true
+      - name: Install dependencies
+        run: flutter pub get --locked
+      - name: Static analysis gate
+        run: flutter analyze
+      - name: Test gate
+        run: flutter test
+      - name: Materialize release keystore
+        run: |
+          echo "${{ secrets.TALAKO_RELEASE_KEYSTORE }}" | base64 -d > "$RUNNER_TEMP/release.keystore"
+      - name: Build signed release APK
+        env:
+          TALAKO_RELEASE_KEYSTORE: ${{ runner.temp }}/release.keystore
+          TALAKO_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.TALAKO_RELEASE_KEYSTORE_PASSWORD }}
+          TALAKO_RELEASE_KEY_ALIAS: ${{ secrets.TALAKO_RELEASE_KEY_ALIAS }}
+          TALAKO_RELEASE_KEY_PASSWORD: ${{ secrets.TALAKO_RELEASE_KEY_PASSWORD }}
+        run: flutter build apk --release --flavor prod
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: talako-release-apk
+          path: build/app/outputs/flutter-apk/app-prod-release.apk

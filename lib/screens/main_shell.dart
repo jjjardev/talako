@@ -5,6 +5,7 @@ import 'settings_screen.dart';
 import 'stock_home_screen.dart';
 import 'add_item_sheet.dart';
 import 'add_credit_sheet.dart';
+import 'shopping_list_screen.dart';
 import '../providers/transactions_provider.dart';
 import '../providers/inventory_provider.dart';
 import '../utils/backup_service.dart';
@@ -74,7 +75,11 @@ class _MainShellState extends State<MainShell> {
                 ),
               ],
             ),
-          Expanded(child: _screens[_currentIndex]),
+          // B-10/DB-11: IndexedStack keeps each tab's state (search, scroll)
+          // alive across switches instead of disposing on every tap.
+          Expanded(
+            child: IndexedStack(index: _currentIndex, children: _screens),
+          ),
         ],
       ),
       bottomNavigationBar: NavigationBar(
@@ -111,7 +116,7 @@ class _MainShellState extends State<MainShell> {
 
   Widget? _buildFab(BuildContext context, int index) {
     if (index == 0) {
-      return FloatingActionButton(
+      return FloatingActionButton.extended(
         tooltip: 'Add credit',
         onPressed: () {
           final provider = context.read<TransactionsProvider>();
@@ -119,36 +124,40 @@ class _MainShellState extends State<MainShell> {
             context: context,
             isScrollControlled: true,
             useSafeArea: true,
-            shape: const RoundedRectangleBorder(
-              borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-            ),
             builder: (_) => const AddCreditSheet(),
           ).then((_) {
             provider.loadActiveTransactions();
           });
         },
-        child: const Icon(Icons.add),
+        icon: const Icon(Icons.add),
+        label: const Text('Add credit'),
       );
     }
     if (index == 1) {
-      // Adding an item makes no sense on the Shopping list segment, where the
-      // FAB would also overlap the Restock all action.
+      // Adding an item makes no sense on the Shopping list segment; there
+      // the FAB becomes Share list (DB-13) instead of vanishing.
       return ValueListenableBuilder<StockSegment>(
         valueListenable: _stockSegment,
         builder: (context, segment, _) {
-          if (segment == StockSegment.shopping) return const SizedBox.shrink();
-          return FloatingActionButton(
+          if (segment == StockSegment.shopping) {
+            return FloatingActionButton.extended(
+              tooltip: 'Share list',
+              onPressed: () =>
+                  shareShoppingList(context.read<InventoryProvider>()),
+              icon: const Icon(Icons.share),
+              label: const Text('Share list'),
+            );
+          }
+          return FloatingActionButton.extended(
             tooltip: 'Add item',
             onPressed: () => showModalBottomSheet(
               context: context,
               isScrollControlled: true,
               useSafeArea: true,
-              shape: const RoundedRectangleBorder(
-                borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-              ),
               builder: (_) => const AddItemSheet(),
             ),
-            child: const Icon(Icons.add),
+            icon: const Icon(Icons.add),
+            label: const Text('Add item'),
           );
         },
       );

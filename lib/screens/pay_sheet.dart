@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../utils/app_colors.dart';
 import '../utils/currency_format.dart';
 import '../utils/money.dart';
+import '../widgets/sheet_header.dart';
 
 class PaySheet extends StatefulWidget {
   final int transactionId;
@@ -49,24 +50,10 @@ class _PaySheetState extends State<PaySheet> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Row(
-              children: [
-                const Icon(Icons.payments, size: 24, color: Colors.green),
-                const SizedBox(width: 8),
-                Text(
-                  'Pay - ${widget.customerName}',
-                  style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const Spacer(),
-                IconButton(
-                  icon: const Icon(Icons.close),
-                  tooltip: 'Close',
-                  onPressed: () => Navigator.pop(context),
-                ),
-              ],
+            SheetHeader(
+              icon: Icons.payments,
+              title: 'Pay - ${widget.customerName}',
+              onClose: () => Navigator.pop(context),
             ),
             const SizedBox(height: 16),
             Card(
@@ -89,6 +76,7 @@ class _PaySheetState extends State<PaySheet> {
                         fontSize: 28,
                         fontWeight: FontWeight.bold,
                         color: Theme.of(context).colorScheme.primary,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -108,7 +96,10 @@ class _PaySheetState extends State<PaySheet> {
                       style: TextStyle(
                         fontSize: 32,
                         fontWeight: FontWeight.bold,
-                        color: _isValid ? Colors.green.shade700 : Colors.red,
+                        color: _isValid
+                            ? AppColors.of(context).successForeground
+                            : AppColors.of(context).overdueForeground,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                     if (_input.isNotEmpty && _isValid) ...[
@@ -119,57 +110,86 @@ class _PaySheetState extends State<PaySheet> {
                             : 'Remaining: ${formatCurrency(_newRemaining)}',
                         style: TextStyle(
                           fontSize: 14,
-                          color: _isFullPayment ? Colors.green : Colors.orange,
+                          color: _isFullPayment
+                              ? AppColors.of(context).successForeground
+                              : AppColors.of(context).watchForeground,
                         ),
                       ),
                     ],
                     if (_input.isNotEmpty && !_isValid)
-                      const Padding(
-                        padding: EdgeInsets.only(top: 4),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
                         child: Text(
-                          'Amount exceeds balance',
-                          style: TextStyle(color: Colors.red, fontSize: 12),
+                          _displayAmount > widget.remainingBalance
+                              ? 'More than ${formatCurrency(widget.remainingBalance)} — tap Pay full'
+                              : 'Enter an amount above ₱0.00',
+                          style: TextStyle(
+                            color: AppColors.of(context).overdueForeground,
+                            fontSize: 13,
+                          ),
                         ),
                       ),
                   ],
                 ),
               ),
             ),
-            if (_isValid && !_isFullPayment)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: ActionChip(
-                    avatar: const Icon(
-                      Icons.done_all,
-                      size: 16,
-                      color: Colors.white,
-                    ),
-                    label: Text(
-                      'Pay full ${formatCurrency(widget.remainingBalance)}',
-                    ),
-                    backgroundColor: Colors.green.shade600,
-                    labelStyle: const TextStyle(color: Colors.white),
-                    onPressed: () => setState(() {
-                      _input = formatMinorPlain(widget.remainingBalance);
-                    }),
+            // DB-09: Pay-full and denomination shortcuts are visible from
+            // the empty state — full payment never requires typing first.
+            if (!_isFullPayment) ...[
+              SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: FilledButton.icon(
+                  icon: const Icon(Icons.done_all, size: 20),
+                  label: Text(
+                    'Pay full ${formatCurrency(widget.remainingBalance)}',
+                    style: const TextStyle(fontSize: 17),
                   ),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.of(context).paidSurface,
+                    foregroundColor: AppColors.of(context).paidForeground,
+                  ),
+                  onPressed: () => setState(() {
+                    _input = formatMinorPlain(widget.remainingBalance);
+                  }),
                 ),
               ),
-            const SizedBox(height: 8),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  for (final amt in const [2000, 5000, 10000, 20000]) ...[
+                    Expanded(
+                      child: ActionChip(
+                        label: Text(formatCurrency(amt)),
+                        onPressed: () => setState(() {
+                          final capped = amt > widget.remainingBalance
+                              ? widget.remainingBalance
+                              : amt;
+                          _input = formatMinorPlain(capped);
+                        }),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 12),
+            ],
+            _buildNumpad(),
+            const SizedBox(height: 12),
+            // DB-10: Confirm pinned below the numpad (thumb zone).
             SizedBox(
               width: double.infinity,
               height: 52,
-              child: ElevatedButton(
+              child: FilledButton(
                 onPressed: _isValid ? _confirm : null,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.green,
-                  foregroundColor: Colors.white,
-                  disabledBackgroundColor: Colors.grey.shade300,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.of(context).paidSurface,
+                  foregroundColor: AppColors.of(context).paidForeground,
+                  disabledBackgroundColor: Theme.of(
+                    context,
+                  ).colorScheme.surfaceContainerHighest,
+                  disabledForegroundColor: AppColors.of(context).subtleText,
                 ),
                 child: Text(
                   _isFullPayment
@@ -179,8 +199,6 @@ class _PaySheetState extends State<PaySheet> {
                 ),
               ),
             ),
-            const SizedBox(height: 12),
-            _buildNumpad(),
           ],
         ),
       ),
@@ -276,7 +294,7 @@ class _PaySheetState extends State<PaySheet> {
 
   ButtonStyle _numpadStyle() {
     return OutlinedButton.styleFrom(
-      padding: const EdgeInsets.symmetric(vertical: 16),
+      padding: const EdgeInsets.symmetric(vertical: 12),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       side: BorderSide(color: Colors.grey.shade300),
     );

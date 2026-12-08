@@ -8,6 +8,9 @@ import '../utils/date_format.dart';
 import '../utils/pay_flow.dart';
 import '../utils/snackbars.dart';
 import 'edit_transaction_sheet.dart';
+import '../widgets/empty_state.dart';
+import '../widgets/loading_state.dart';
+import '../widgets/status_pill.dart';
 
 class CustomerDetailScreen extends StatefulWidget {
   final int customerId;
@@ -49,9 +52,6 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
             child: const Text('Cancel'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Colors.green.shade700,
-            ),
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Yes, all paid'),
           ),
@@ -175,13 +175,19 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
   Future<void> _showTransactionActions(ActiveTransaction t) async {
     final action = await showModalBottomSheet<String>(
       context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (!t.isPaid)
+              ListTile(
+                leading: Icon(
+                  Icons.payments,
+                  color: AppColors.of(ctx).paidSurface,
+                ),
+                title: Text('Mark fully paid ${formatCurrency(t.remaining)}'),
+                onTap: () => Navigator.pop(ctx, 'payfull'),
+              ),
             if (!t.isOwnerConsumption)
               ListTile(
                 leading: Icon(
@@ -208,14 +214,70 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     );
     if (action == null || !mounted) return;
     final provider = context.read<TransactionsProvider>();
+    if (action == 'payfull') {
+      final amount = t.remaining;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Mark ${t.customerName} fully paid?'),
+          content: Text('Remaining ${formatCurrency(amount)} will be settled.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Yes, fully paid'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      final paidBefore = await provider.getPaidAmount(t.id);
+      final ok = await provider.processPayment(t.id, amount);
+      await _load();
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      if (!ok) {
+        showAutoDismissSnackBar(
+          messenger,
+          message: 'Could not record payment. Please try again.',
+        );
+        return;
+      }
+      showAutoDismissSnackBar(
+        messenger,
+        message: '${t.customerName} fully paid · ${formatCurrency(amount)}',
+        icon: Icons.check_circle,
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () async {
+            messenger.clearSnackBars();
+            if (paidBefore == null) return;
+            final reversed = await provider.reversePaymentIfUnchanged(
+              t.id,
+              amount,
+              paidBefore + amount,
+            );
+            if (!reversed) {
+              showAutoDismissSnackBar(
+                messenger,
+                message: 'Receipt changed — undo unavailable.',
+              );
+            } else if (mounted) {
+              await _load();
+            }
+          },
+        ),
+      );
+      return;
+    }
     if (action == 'edit') {
       await showModalBottomSheet(
         context: context,
         isScrollControlled: true,
         useSafeArea: true,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-        ),
         builder: (_) => EditTransactionSheet(transaction: t),
       );
       await _load();
@@ -297,37 +359,27 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     return Scaffold(
       appBar: AppBar(title: Text(widget.customerName), centerTitle: true),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const LoadingState(label: 'Loading receipts…')
           : _transactions.isEmpty
-          ? Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(
-                    Icons.check_circle_outline,
-                    size: 64,
-                    color: Colors.green,
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    '${widget.customerName} has no active debts',
-                    style: const TextStyle(fontSize: 18, color: Colors.grey),
-                  ),
-                ],
-              ),
+          ? EmptyState(
+              icon: Icons.check_circle_outline,
+              message: '${widget.customerName} has no active debts',
             )
           : RefreshIndicator(
               onRefresh: _load,
               child: ListView(
                 padding: const EdgeInsets.only(
                   bottom: 80,
-                  left: 8,
-                  right: 8,
+                  left: 12,
+                  right: 12,
                   top: 8,
                 ),
                 children: [
+                  // DA-01: theme surface, never a hardcoded near-white shade.
                   Card(
-                    color: Colors.teal.shade50,
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.surfaceContainerHighest,
                     child: Padding(
                       padding: const EdgeInsets.all(16),
                       child: Column(
@@ -356,9 +408,13 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                             const SizedBox(height: 10),
                             FilledButton.icon(
                               style: FilledButton.styleFrom(
-                                backgroundColor: Colors.green.shade700,
-                                foregroundColor: Colors.white,
-                                minimumSize: const Size.fromHeight(42),
+                                backgroundColor: AppColors.of(
+                                  context,
+                                ).paidSurface,
+                                foregroundColor: AppColors.of(
+                                  context,
+                                ).paidForeground,
+                                minimumSize: const Size.fromHeight(52),
                               ),
                               onPressed: _payAll,
                               icon: const Icon(Icons.payments, size: 18),
@@ -370,14 +426,29 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                     ),
                   ),
                   for (final t in _transactions)
+                    // DB-03: swipe-right means Pay everywhere in this app;
+                    // delete lives on endToStart with a text label.
                     Dismissible(
                       key: ValueKey(t.id),
-                      direction: DismissDirection.startToEnd,
+                      direction: DismissDirection.endToStart,
                       background: Container(
-                        alignment: Alignment.centerLeft,
-                        padding: const EdgeInsets.only(left: 20),
+                        alignment: Alignment.centerRight,
+                        padding: const EdgeInsets.only(right: 20),
                         color: Colors.red,
-                        child: const Icon(Icons.delete, color: Colors.white),
+                        child: const Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(Icons.delete, color: Colors.white),
+                            SizedBox(height: 2),
+                            Text(
+                              'Delete',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                       confirmDismiss: (_) => _confirmDelete(t),
                       onDismissed: (_) => _deleteReceipt(t),
@@ -390,6 +461,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                           }
                         },
                         onLongPress: () => _showTransactionActions(t),
+                        onMore: () => _showTransactionActions(t),
                       ),
                     ),
                 ],
@@ -404,20 +476,24 @@ class _ReceiptTile extends StatelessWidget {
   final VoidCallback onChanged;
   final Future<void> Function(ActiveTransaction) onDelete;
   final VoidCallback onLongPress;
+  final VoidCallback? onMore;
 
   const _ReceiptTile({
     required this.t,
     required this.onChanged,
     required this.onDelete,
     required this.onLongPress,
+    this.onMore,
   });
 
   @override
   Widget build(BuildContext context) {
-    final txnDate = DateTime.parse(t.date);
-    final daysAgo = DateTime.now().difference(txnDate).inDays;
-    final cutoff14 = DateTime.now().subtract(const Duration(days: 14));
-    final cutoff7 = DateTime.now().subtract(const Duration(days: 7));
+    final txnDate = DateTime.tryParse(t.date) ?? DateTime(1970);
+    final daysAgo = calendarDaysAgoIso(t.date);
+    final todayDay = dateOnly(DateTime.now());
+    final cutoff14 = todayDay.subtract(const Duration(days: kOverdueDays));
+    final cutoff7 = todayDay.subtract(const Duration(days: 7));
+    final txnDay = dateOnly(txnDate);
     final c = AppColors.of(context);
 
     Color bgColor;
@@ -425,12 +501,12 @@ class _ReceiptTile extends StatelessWidget {
     String statusLabel;
     String daysLabel;
     final formattedDate = formatDate(t.date);
-    if (txnDate.isBefore(cutoff14)) {
+    if (txnDay.isBefore(cutoff14)) {
       bgColor = c.overdueSurface;
       textColor = c.overdueForeground;
       statusLabel = 'Overdue';
       daysLabel = '$daysAgo days ago - $formattedDate';
-    } else if (txnDate.isBefore(cutoff7)) {
+    } else if (txnDay.isBefore(cutoff7)) {
       bgColor = c.watchSurface;
       textColor = c.watchForeground;
       statusLabel = 'Watch';
@@ -460,50 +536,34 @@ class _ReceiptTile extends StatelessWidget {
                     child: Row(
                       children: [
                         if (t.transcribedToBook) ...[
-                          const Tooltip(
-                            message: 'In physical book',
-                            child: Icon(
-                              Icons.menu_book,
-                              size: 16,
-                              color: Colors.teal,
-                            ),
-                          ),
+                          const TranscribedMark(),
                           const SizedBox(width: 4),
                         ],
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: bgColor,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: textColor.withValues(alpha: 0.4),
-                            ),
-                          ),
-                          child: Text(
-                            statusLabel,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: textColor,
-                            ),
-                          ),
+                        StatusPill(
+                          label: statusLabel,
+                          surface: bgColor,
+                          foreground: textColor,
                         ),
                         const SizedBox(width: 4),
                         Expanded(
                           child: Text(
                             daysLabel,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: textColor.withValues(alpha: 0.75),
-                            ),
+                            style: TextStyle(fontSize: 12, color: textColor),
                           ),
                         ),
                       ],
                     ),
                   ),
+                  if (onMore != null)
+                    IconButton(
+                      icon: const Icon(Icons.more_vert),
+                      tooltip: 'More actions for ${t.customerName}',
+                      constraints: const BoxConstraints(
+                        minWidth: 48,
+                        minHeight: 48,
+                      ),
+                      onPressed: onMore,
+                    ),
                   IconButton(
                     tooltip: 'Delete receipt',
                     constraints: const BoxConstraints(
@@ -543,10 +603,7 @@ class _ReceiptTile extends StatelessWidget {
                           padding: const EdgeInsets.symmetric(vertical: 2),
                           child: Text(
                             '${item.quantity} x ${formatCurrency(item.price)}',
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: textColor.withValues(alpha: 0.7),
-                            ),
+                            style: TextStyle(fontSize: 13, color: textColor),
                             textAlign: TextAlign.center,
                           ),
                         ),
@@ -566,41 +623,52 @@ class _ReceiptTile extends StatelessWidget {
                     ),
                 ],
               ),
-              const Divider(height: 16),
+              const Divider(height: 8),
               Row(
                 children: [
                   Text(
                     'Paid: ${formatCurrency(t.paidAmount)} of ${formatCurrency(t.totalAmount)}',
                     style: TextStyle(
                       fontSize: 13,
-                      color: textColor.withValues(alpha: 0.7),
+                      fontWeight: FontWeight.w600,
+                      color: textColor,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                   const Spacer(),
                   Text(
                     formatCurrency(t.remaining),
                     style: TextStyle(
-                      fontSize: 18,
+                      fontSize: 19,
                       fontWeight: FontWeight.bold,
                       color: textColor,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                   const SizedBox(width: 8),
-                  SizedBox(
-                    height: 48,
-                    child: ElevatedButton.icon(
-                      icon: const Icon(Icons.payments, size: 18),
-                      label: const Text('Pay', style: TextStyle(fontSize: 14)),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.green,
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
+                  Semantics(
+                    button: true,
+                    label:
+                        'Pay ${formatCurrency(t.remaining)} for ${t.customerName}',
+                    child: SizedBox(
+                      height: 48,
+                      child: ElevatedButton.icon(
+                        icon: const Icon(Icons.payments, size: 18),
+                        label: const Text(
+                          'Pay',
+                          style: TextStyle(fontSize: 14),
                         ),
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: c.paidSurface,
+                          foregroundColor: c.paidForeground,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                        ),
+                        onPressed: () =>
+                            openPayFlow(context, t, onAfter: onChanged),
                       ),
-                      onPressed: () =>
-                          openPayFlow(context, t, onAfter: onChanged),
                     ),
                   ),
                 ],

@@ -6,8 +6,12 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../database/database_helper.dart';
+import '../utils/app_colors.dart';
+import '../utils/app_constants.dart';
 import '../utils/app_logger.dart';
 import '../utils/backup_service.dart';
+import '../utils/snackbars.dart';
+import '../widgets/brand_mark.dart';
 import 'main_shell.dart';
 
 class OnboardingScreen extends StatefulWidget {
@@ -41,6 +45,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           'Mark items Running Low or Out and the Shopping List builds itself.\n\nShare it before heading to the market.',
     ),
     _PageData(
+      icon: Icons.touch_app_outlined,
+      title: 'Gestures',
+      body:
+          'Swipe a receipt right to mark it Fully paid — or tap its ⋮ button.\n\nHold a receipt or shelf card for Edit and more actions.\n\nTap shelf cards to cycle Well Stocked, Running Low, Out.',
+    ),
+    _PageData(
       icon: Icons.backup_outlined,
       title: 'Backup',
       body:
@@ -58,7 +68,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   Future<void> _completeOnboarding() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt('onboarding_version', 4);
+    await prefs.setInt('onboarding_version', kOnboardingVersion);
     if (mounted) {
       Navigator.pushReplacement(
         context,
@@ -78,11 +88,30 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     }
   }
 
+  void _onBack() {
+    if (_currentPage == 0) return;
+    _controller.previousPage(
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeInOut,
+    );
+  }
+
   Future<void> _restoreBackup() async {
-    final result = await FilePicker.platform.pickFiles(type: FileType.any);
-    final path = (result == null || result.files.isEmpty)
-        ? null
-        : result.files.first.path;
+    String? path;
+    try {
+      final files = await FilePicker.pickFiles(type: FileType.any);
+      path = files.isEmpty ? null : files.first.path;
+    } catch (e, s) {
+      // B-06: picker failures are shown, never unhandled.
+      logError('onboarding-pick', e, s);
+      if (mounted) {
+        showAutoDismissSnackBar(
+          ScaffoldMessenger.of(context),
+          message: 'The file picker failed. Please try again.',
+        );
+      }
+      return;
+    }
     if (path == null || !mounted) return;
 
     final confirmed = await showDialog<bool>(
@@ -119,16 +148,22 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       }
       await BackupService.markBackedUp();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Backup restored successfully')),
+      showAutoDismissSnackBar(
+        ScaffoldMessenger.of(context),
+        message: 'Backup restored successfully',
+        icon: Icons.check_circle,
       );
       await _completeOnboarding();
     } catch (e, s) {
       logError('onboarding-restore', e, s);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Restore failed: $e')));
+        showAutoDismissSnackBar(
+          ScaffoldMessenger.of(context),
+          message: userErrorMessage(
+            e,
+            fallback: 'Restore failed. Please try again.',
+          ),
+        );
       }
     }
   }
@@ -140,13 +175,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            Align(
-              alignment: Alignment.topRight,
-              child: TextButton(
-                onPressed: _completeOnboarding,
-                child: const Text('Skip'),
-              ),
-            ),
             Expanded(
               child: PageView.builder(
                 controller: _controller,
@@ -159,6 +187,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
+                        if (i == 0) ...[
+                          const BrandMark(size: 40),
+                          const SizedBox(height: 28),
+                        ],
                         Icon(
                           page.icon,
                           size: 96,
@@ -180,7 +212,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                           ),
                           textAlign: TextAlign.center,
                         ),
-                        if (i == 0 || i == _pages.length - 1) ...[
+                        // DB-23: restore lives only on the Backup page.
+                        if (i == _pages.length - 1) ...[
                           const SizedBox(height: 24),
                           OutlinedButton.icon(
                             onPressed: _restoreBackup,
@@ -197,9 +230,34 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             Padding(
               padding: const EdgeInsets.all(16),
               child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(children: List.generate(_pages.length, _buildDot)),
+                  SizedBox(
+                    width: 64,
+                    child: _currentPage > 0
+                        ? TextButton(
+                            onPressed: _onBack,
+                            child: const Text('Back'),
+                          )
+                        : null,
+                  ),
+                  Expanded(
+                    child: Semantics(
+                      label: 'Page ${_currentPage + 1} of ${_pages.length}',
+                      child: ExcludeSemantics(
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: List.generate(_pages.length, _buildDot),
+                        ),
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _completeOnboarding,
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(56, 48),
+                    ),
+                    child: const Text('Skip'),
+                  ),
                   FilledButton(
                     onPressed: _onNext,
                     child: Text(_isLastPage ? 'Get Started' : 'Next'),
@@ -220,7 +278,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       width: isActive ? 24 : 8,
       height: 8,
       decoration: BoxDecoration(
-        color: isActive ? Theme.of(context).colorScheme.primary : Colors.grey,
+        color: isActive
+            ? Theme.of(context).colorScheme.primary
+            : AppColors.of(context).subtleText,
         borderRadius: BorderRadius.circular(4),
       ),
     );

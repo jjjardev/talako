@@ -13,34 +13,46 @@ class DemoSeeder {
   static int _m(num major) => (major * 100).round();
 
   static Future<bool> isAlreadySeeded() async {
-    final db = DatabaseHelper.instance;
-    final items = await db.getAllItems();
-    return items.isNotEmpty;
+    try {
+      final db = DatabaseHelper.instance;
+      final items = await db.getAllItems();
+      if (items.isEmpty) return false;
+      final customers = await db.getAllCustomers();
+      return customers.isNotEmpty;
+    } catch (e, s) {
+      logError('demo-is-seeded', e, s);
+      return false;
+    }
   }
 
-  static Future<void> seed() async {
-    if (await isAlreadySeeded()) return;
+  /// Returns true only when seeding completed verified data (B-15): callers
+  /// must not stamp demo_version on a partial seed, or it never retries.
+  static Future<bool> seed() async {
+    if (await isAlreadySeeded()) return true;
     try {
       await _seedItems();
       await _seedCustomersAndReceipts();
       await _seedSpoilageAndOwnerUse();
+      return await isAlreadySeeded();
     } catch (e, s) {
       logError('demo-seed', e, s);
+      return false;
     }
   }
 
-  static Future<void> reseed() async {
+  /// Clears via a valid current-format empty backup (A-19), then reseeds.
+  static Future<bool> reseed() async {
     final db = DatabaseHelper.instance;
-    await db.importBackup({
+    final data = <String, dynamic>{
       'app': 'TalaKo',
-      'version': 7,
-      'items': [],
-      'customers': [],
-      'transactions': [],
-      'transaction_items': [],
-      'spoilage_log': [],
-    });
-    await seed();
+      'version': DatabaseHelper.schemaVersion,
+      'exported_at': DateTime.now().toIso8601String(),
+      'record_counts': {for (final t in DatabaseHelper.backupTables) t: 0},
+      for (final t in DatabaseHelper.backupTables) t: <dynamic>[],
+    };
+    data['checksum'] = DatabaseHelper.computeBackupChecksum(data);
+    await db.importBackup(data);
+    return seed();
   }
 
   static Future<void> _seedItems() async {
@@ -166,7 +178,9 @@ class DemoSeeder {
     for (final it in items) {
       try {
         await db.insertItem(it);
-      } catch (_) {}
+      } catch (e, s) {
+        logError('demo-seed-item ${it.name}', e, s);
+      }
     }
     final all = await db.getAllItems();
     for (final it in all) {

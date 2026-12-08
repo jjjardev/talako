@@ -11,12 +11,20 @@ class AppColors extends ThemeExtension<AppColors> {
   final Color watchForeground;
   final Color recentSurface;
   final Color recentForeground;
-  final Color moneyColor;
   final Color warningSurface;
   final Color warningForeground;
   final Color successSurface;
   final Color successForeground;
   final Color subtleText;
+
+  /// Shelf "Cold / archived" pair.
+  final Color coldSurface;
+  final Color coldForeground;
+
+  /// Paid-money action pair (Pay buttons): surface is the button fill,
+  /// foreground is its label/icon color. One pair everywhere (DA-04).
+  final Color paidSurface;
+  final Color paidForeground;
 
   const AppColors({
     required this.overdueSurface,
@@ -25,27 +33,34 @@ class AppColors extends ThemeExtension<AppColors> {
     required this.watchForeground,
     required this.recentSurface,
     required this.recentForeground,
-    required this.moneyColor,
     required this.warningSurface,
     required this.warningForeground,
     required this.successSurface,
     required this.successForeground,
     required this.subtleText,
+    required this.coldSurface,
+    required this.coldForeground,
+    required this.paidSurface,
+    required this.paidForeground,
   });
 
   static const light = AppColors(
     overdueSurface: Color(0xFFFFEBEE),
     overdueForeground: Color(0xFFB71C1C),
     watchSurface: Color(0xFFFFF3E0),
-    watchForeground: Color(0xFFE65100),
+    // #BF360C = 5.11:1 on watchSurface (DA-02); #E65100 was only 3.46:1.
+    watchForeground: Color(0xFFBF360C),
     recentSurface: Color(0xFFF5F5F5),
     recentForeground: Color(0xFF37474F),
-    moneyColor: Color(0xFF263238),
     warningSurface: Color(0xFFFFF8E1),
-    warningForeground: Color(0xFFE65100),
+    warningForeground: Color(0xFFBF360C),
     successSurface: Color(0xFFE8F5E9),
     successForeground: Color(0xFF1B5E20),
     subtleText: Color(0xFF616161),
+    coldSurface: Color(0xFFECEFF1),
+    coldForeground: Color(0xFF37474F),
+    paidSurface: Color(0xFF1B5E20),
+    paidForeground: Color(0xFFFFFFFF),
   );
 
   static const dark = AppColors(
@@ -55,12 +70,15 @@ class AppColors extends ThemeExtension<AppColors> {
     watchForeground: Color(0xFFFFB74D),
     recentSurface: Color(0xFF242424),
     recentForeground: Color(0xFFE0E0E0),
-    moneyColor: Color(0xFFFAFAFA),
     warningSurface: Color(0xFF3E2A12),
     warningForeground: Color(0xFFFFCC80),
     successSurface: Color(0xFF14341E),
     successForeground: Color(0xFFA5D6A7),
     subtleText: Color(0xFFBDBDBD),
+    coldSurface: Color(0xFF263238),
+    coldForeground: Color(0xFFB0BEC5),
+    paidSurface: Color(0xFFA5D6A7),
+    paidForeground: Color(0xFF14341E),
   );
 
   @override
@@ -71,12 +89,15 @@ class AppColors extends ThemeExtension<AppColors> {
     Color? watchForeground,
     Color? recentSurface,
     Color? recentForeground,
-    Color? moneyColor,
     Color? warningSurface,
     Color? warningForeground,
     Color? successSurface,
     Color? successForeground,
     Color? subtleText,
+    Color? coldSurface,
+    Color? coldForeground,
+    Color? paidSurface,
+    Color? paidForeground,
   }) {
     return AppColors(
       overdueSurface: overdueSurface ?? this.overdueSurface,
@@ -85,12 +106,15 @@ class AppColors extends ThemeExtension<AppColors> {
       watchForeground: watchForeground ?? this.watchForeground,
       recentSurface: recentSurface ?? this.recentSurface,
       recentForeground: recentForeground ?? this.recentForeground,
-      moneyColor: moneyColor ?? this.moneyColor,
       warningSurface: warningSurface ?? this.warningSurface,
       warningForeground: warningForeground ?? this.warningForeground,
       successSurface: successSurface ?? this.successSurface,
       successForeground: successForeground ?? this.successForeground,
       subtleText: subtleText ?? this.subtleText,
+      coldSurface: coldSurface ?? this.coldSurface,
+      coldForeground: coldForeground ?? this.coldForeground,
+      paidSurface: paidSurface ?? this.paidSurface,
+      paidForeground: paidForeground ?? this.paidForeground,
     );
   }
 
@@ -112,7 +136,6 @@ class AppColors extends ThemeExtension<AppColors> {
         other.recentForeground,
         t,
       )!,
-      moneyColor: Color.lerp(moneyColor, other.moneyColor, t)!,
       warningSurface: Color.lerp(warningSurface, other.warningSurface, t)!,
       warningForeground: Color.lerp(
         warningForeground,
@@ -126,6 +149,10 @@ class AppColors extends ThemeExtension<AppColors> {
         t,
       )!,
       subtleText: Color.lerp(subtleText, other.subtleText, t)!,
+      coldSurface: Color.lerp(coldSurface, other.coldSurface, t)!,
+      coldForeground: Color.lerp(coldForeground, other.coldForeground, t)!,
+      paidSurface: Color.lerp(paidSurface, other.paidSurface, t)!,
+      paidForeground: Color.lerp(paidForeground, other.paidForeground, t)!,
     );
   }
 

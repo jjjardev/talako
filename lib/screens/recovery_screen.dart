@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 import '../database/database_helper.dart';
 import '../utils/app_logger.dart';
 import '../utils/backup_service.dart';
+import '../utils/snackbars.dart';
 
 class RecoveryScreen extends StatefulWidget {
   final VoidCallback onRetry;
@@ -29,16 +30,21 @@ class _RecoveryScreenState extends State<RecoveryScreen> {
       final dir = await getApplicationDocumentsDirectory();
       final stamp = DateTime.now().millisecondsSinceEpoch;
       final dest = File('${dir.path}/talako_corrupt_$stamp.db');
-      await src.copy(dest.path);
+      // A-04: sidecar-inclusive forensic copy (WAL rows survive).
+      await DatabaseHelper.instance.copyLiveDatabaseWithSidecars(dest.path);
       await Share.shareXFiles([
         XFile(dest.path),
       ], subject: 'TalaKo Corrupt Database');
     } catch (e, s) {
       logError('recovery-export', e, s);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Export failed: $e')));
+        showAutoDismissSnackBar(
+          ScaffoldMessenger.of(context),
+          message: userErrorMessage(
+            e,
+            fallback: 'Export failed. Please try again.',
+          ),
+        );
       }
     }
     if (mounted) setState(() => _busy = false);
@@ -66,13 +72,16 @@ class _RecoveryScreenState extends State<RecoveryScreen> {
     );
     if (confirmed != true || !mounted) return;
     setState(() => _busy = true);
-    final error = await BackupService.pickAndRestoreRawDb();
+    // B-03: cancel is not success — stay put without claiming a restore.
+    final outcome = await BackupService.pickAndRestoreRawDbDetailed();
     if (!mounted) return;
     setState(() => _busy = false);
-    if (error != null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(error)));
+    if (outcome.isCancelled) return;
+    if (!outcome.isSuccess) {
+      showAutoDismissSnackBar(
+        ScaffoldMessenger.of(context),
+        message: outcome.errorMessage ?? 'Restore failed. Please try again.',
+      );
       return;
     }
     widget.onRetry();
@@ -81,7 +90,7 @@ class _RecoveryScreenState extends State<RecoveryScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Database recovery')),
+      appBar: AppBar(title: const Text('Database recovery'), centerTitle: true),
       body: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
@@ -118,7 +127,6 @@ class _RecoveryScreenState extends State<RecoveryScreen> {
               SizedBox(
                 width: double.infinity,
                 child: FilledButton.icon(
-                  style: FilledButton.styleFrom(backgroundColor: Colors.teal),
                   onPressed: _busy ? null : _restore,
                   icon: const Icon(Icons.restore),
                   label: const Text('Restore from backup'),

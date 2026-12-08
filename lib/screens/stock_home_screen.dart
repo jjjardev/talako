@@ -15,27 +15,24 @@ class StockHomeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Stock'),
-        centerTitle: true,
-        actions: [
-          ValueListenableBuilder<StockSegment>(
-            valueListenable: segment,
-            builder: (context, s, _) => s == StockSegment.shopping
-                ? IconButton(
-                    tooltip: 'Share list',
-                    icon: const Icon(Icons.share),
-                    onPressed: () =>
-                        shareShoppingList(context.read<InventoryProvider>()),
-                  )
-                : const SizedBox.shrink(),
-          ),
-        ],
-      ),
+      appBar: AppBar(title: const Text('Stock'), centerTitle: true),
       body: Column(
         children: [
+          Expanded(
+            child: ValueListenableBuilder<StockSegment>(
+              valueListenable: segment,
+              builder: (context, s, _) => switch (s) {
+                StockSegment.shelf => const StockWatchScreen(),
+                StockSegment.shopping => ShoppingListScreen(
+                  onGoToShelf: () => segment.value = StockSegment.shelf,
+                ),
+              },
+            ),
+          ),
+          // DB-12: segment switch in the thumb zone above bottom nav,
+          // instead of stretched at the top of the phone.
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
             child: Consumer<InventoryProvider>(
               builder: (context, inv, _) {
                 final shoppingCount = inv.shoppingList.length;
@@ -60,15 +57,6 @@ class StockHomeScreen extends StatelessWidget {
                     onSelectionChanged: (sel) => segment.value = sel.first,
                   ),
                 );
-              },
-            ),
-          ),
-          Expanded(
-            child: ValueListenableBuilder<StockSegment>(
-              valueListenable: segment,
-              builder: (context, s, _) => switch (s) {
-                StockSegment.shelf => const StockWatchScreen(),
-                StockSegment.shopping => const ShoppingListScreen(),
               },
             ),
           ),

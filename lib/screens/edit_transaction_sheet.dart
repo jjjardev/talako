@@ -7,6 +7,8 @@ import '../utils/app_colors.dart';
 import '../utils/currency_format.dart';
 import '../utils/money.dart';
 import '../utils/snackbars.dart';
+import '../widgets/loading_state.dart';
+import '../widgets/sheet_header.dart';
 
 class EditTransactionSheet extends StatefulWidget {
   final ActiveTransaction transaction;
@@ -28,6 +30,14 @@ class _EditTransactionSheetState extends State<EditTransactionSheet> {
   ];
   bool _saving = false;
 
+  late final String _initialSignature = _signatureOf(_lines);
+
+  static String _signatureOf(List<_EditLine> lines) => [
+    for (final l in lines) '${l.nameController.text}|${l.quantity}|${l.price}',
+  ].join(';');
+
+  bool get _isDirty => _signatureOf(_lines) != _initialSignature;
+
   bool get _wasTranscribed => widget.transaction.transcribedToBook;
 
   int get _total {
@@ -41,31 +51,63 @@ class _EditTransactionSheetState extends State<EditTransactionSheet> {
   @override
   void dispose() {
     for (final line in _lines) {
-      line.priceController.dispose();
+      line.dispose();
     }
     super.dispose();
   }
 
-  Future<void> _save() async {
-    if (_lines.any((line) => line.price < 0)) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Price cannot be negative')));
+  Future<void> _attemptClose() async {
+    if (!_isDirty) {
+      Navigator.pop(context);
       return;
     }
-    final valid = _lines
-        .where((line) => line.itemName.trim().isNotEmpty && line.price >= 0)
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Discard changes?'),
+        content: const Text('Your edits to this receipt will not be saved.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Keep editing'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Discard'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) Navigator.pop(context);
+  }
+
+  Future<void> _save() async {
+    // DB-06/DB-27: named lines need a price above ₱0 (inline errors show).
+    final named = _lines
+        .where((line) => line.nameController.text.trim().isNotEmpty)
         .toList();
+    if (named.any((line) => line.price <= 0)) {
+      final bad = named.firstWhere((line) => line.price <= 0);
+      showAutoDismissSnackBar(
+        ScaffoldMessenger.of(context),
+        message:
+            'Enter a price above ₱0 for "${bad.nameController.text.trim()}"',
+      );
+      setState(() {});
+      return;
+    }
+    final valid = named;
     if (valid.isEmpty) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Add at least one item')));
+      showAutoDismissSnackBar(
+        ScaffoldMessenger.of(context),
+        message: 'Add at least one item',
+      );
       return;
     }
     final items = [
       for (final line in valid)
         {
-          'item_name': line.itemName.trim(),
+          'item_name': line.nameController.text.trim(),
           'quantity': line.quantity,
           'price': line.price,
           'subtotal': line.quantity * line.price,
@@ -108,16 +150,14 @@ class _EditTransactionSheetState extends State<EditTransactionSheet> {
     setState(() => _saving = true);
     final provider = context.read<TransactionsProvider>();
     final messenger = ScaffoldMessenger.of(context);
-    final snapshot = await DatabaseHelper.instance.snapshotTransaction(
-      widget.transaction.id,
-    );
-    final success = await provider.editTransactionItems(
+    // A-03: snapshot captured inside the edit transaction itself.
+    final snapshot = await provider.editTransactionItemsWithSnapshot(
       widget.transaction.id,
       items,
     );
     if (!mounted) return;
     setState(() => _saving = false);
-    if (!success) {
+    if (snapshot == null) {
       showAutoDismissSnackBar(
         messenger,
         message: 'Could not update the receipt. Please try again.',
@@ -128,142 +168,145 @@ class _EditTransactionSheetState extends State<EditTransactionSheet> {
     final postEdit = await DatabaseHelper.instance.getPaymentStates([
       widget.transaction.id,
     ]);
+    final postState = postEdit[widget.transaction.id];
+    final expectedPaid = (postState?['paid_amount'] as num?)?.toInt();
+    final expectedTotal = (postState?['total_amount'] as num?)?.toInt();
     showAutoDismissSnackBar(
       messenger,
       message: 'Receipt updated',
-      action: snapshot == null
-          ? null
-          : SnackBarAction(
-              label: 'Undo',
-              onPressed: () async {
-                messenger.clearSnackBars();
-                // Only restore if the receipt still has the exact state this
-                // edit produced; a payment in the window must not be erased.
-                final current = await DatabaseHelper.instance.getPaymentStates([
-                  widget.transaction.id,
-                ]);
-                final expected = postEdit[widget.transaction.id];
-                final now = current[widget.transaction.id];
-                if (expected == null ||
-                    now == null ||
-                    expected['paid_amount'] != now['paid_amount'] ||
-                    expected['total_amount'] != now['total_amount']) {
-                  showAutoDismissSnackBar(
-                    messenger,
-                    message: 'Receipt changed — undo unavailable.',
-                  );
-                  return;
-                }
-                final restored = await provider.restoreTransactionSnapshot(
-                  snapshot,
-                );
-                if (!restored) {
-                  showAutoDismissSnackBar(
-                    messenger,
-                    message: 'Undo failed. Please try again.',
-                  );
-                }
-              },
-            ),
+      icon: Icons.check_circle,
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () async {
+          messenger.clearSnackBars();
+          // A-03: conditional restore inside one DB transaction — a payment
+          // landing in the Undo window can never be overwritten.
+          if (expectedPaid == null || expectedTotal == null) {
+            showAutoDismissSnackBar(
+              messenger,
+              message: 'Receipt changed — undo unavailable.',
+            );
+            return;
+          }
+          final restored = await provider.restoreTransactionSnapshotIfUnchanged(
+            snapshot,
+            expectedPaid: expectedPaid,
+            expectedTotal: expectedTotal,
+          );
+          if (!restored) {
+            showAutoDismissSnackBar(
+              messenger,
+              message: 'Receipt changed — undo unavailable.',
+            );
+          }
+        },
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(
-        left: 16,
-        right: 16,
-        top: 16,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 16,
-      ),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.edit_outlined, size: 20, color: Colors.teal),
-                const SizedBox(width: 8),
-                const Expanded(
-                  child: Text(
-                    'Edit receipt',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                  ),
+    return PopScope(
+      canPop: !_isDirty,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        await _attemptClose();
+      },
+      child: Padding(
+        padding: EdgeInsets.only(
+          left: 16,
+          right: 16,
+          top: 16,
+          bottom: MediaQuery.of(context).viewInsets.bottom + 16,
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SheetHeader(
+                icon: Icons.edit_outlined,
+                title: 'Edit receipt',
+                onClose: _attemptClose,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Renaming or removing a line changes it on this receipt only.',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: AppColors.of(context).subtleText,
                 ),
-                IconButton(
-                  icon: const Icon(Icons.close),
-                  tooltip: 'Close',
-                  onPressed: () => Navigator.pop(context),
+              ),
+              if (_wasTranscribed) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppColors.of(context).warningSurface,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: AppColors.of(
+                        context,
+                      ).warningForeground.withValues(alpha: 0.4),
+                    ),
+                  ),
+                  child: Text(
+                    'This entry is marked as transcribed to your physical book. '
+                    'Saving will clear that mark.',
+                    style: TextStyle(
+                      color: AppColors.of(context).warningForeground,
+                    ),
+                  ),
                 ),
               ],
-            ),
-            if (_wasTranscribed) ...[
-              const SizedBox(height: 8),
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: AppColors.of(context).warningSurface,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: AppColors.of(
-                      context,
-                    ).warningForeground.withValues(alpha: 0.4),
+              const SizedBox(height: 12),
+              for (final line in _lines) _buildLine(line),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.add, size: 18),
+                label: const Text('Add line'),
+                onPressed: () => setState(
+                  () => _lines.add(
+                    _EditLine(itemName: '', quantity: 1, price: 0),
                   ),
                 ),
-                child: const Text(
-                  'This entry is marked as transcribed to your physical book. '
-                  'Saving will clear that mark.',
-                  style: TextStyle(color: Colors.deepOrange),
+              ),
+              const Divider(height: 24),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Total:',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                  Text(
+                    formatCurrency(_total),
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                height: 48,
+                child: FilledButton(
+                  onPressed: _saving ? null : _save,
+                  child: _saving
+                      ? const ButtonSpinner()
+                      : const Text('Save changes'),
                 ),
               ),
             ],
-            const SizedBox(height: 12),
-            for (final line in _lines) _buildLine(line),
-            const Divider(height: 24),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text(
-                  'Total:',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                ),
-                Text(
-                  formatCurrency(_total),
-                  style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.teal,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              height: 48,
-              child: FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: Colors.teal),
-                onPressed: _saving ? null : _save,
-                child: _saving
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Text('Save changes'),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
   }
 
   Widget _buildLine(_EditLine line) {
+    final named = line.nameController.text.trim().isNotEmpty;
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       child: Padding(
@@ -271,15 +314,26 @@ class _EditTransactionSheetState extends State<EditTransactionSheet> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              line.itemName,
-              style: const TextStyle(fontWeight: FontWeight.w600),
+            // DB-27: item names are editable on the receipt.
+            TextFormField(
+              controller: line.nameController,
+              decoration: const InputDecoration(
+                labelText: 'Item',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+              onChanged: (_) => setState(() {}),
             ),
             const SizedBox(height: 6),
             Row(
               children: [
                 IconButton(
                   icon: const Icon(Icons.remove_circle_outline, size: 20),
+                  tooltip: 'Decrease quantity',
+                  constraints: const BoxConstraints(
+                    minWidth: 48,
+                    minHeight: 48,
+                  ),
                   onPressed: line.quantity > 1
                       ? () => setState(() => line.quantity--)
                       : null,
@@ -293,6 +347,11 @@ class _EditTransactionSheetState extends State<EditTransactionSheet> {
                 ),
                 IconButton(
                   icon: const Icon(Icons.add_circle_outline, size: 20),
+                  tooltip: 'Increase quantity',
+                  constraints: const BoxConstraints(
+                    minWidth: 48,
+                    minHeight: 48,
+                  ),
                   onPressed: () => setState(() => line.quantity++),
                 ),
                 const Spacer(),
@@ -310,6 +369,8 @@ class _EditTransactionSheetState extends State<EditTransactionSheet> {
                       isDense: true,
                       errorText: line.price < 0
                           ? 'Price cannot be negative'
+                          : (named && line.price <= 0)
+                          ? 'Enter a price above ₱0'
                           : null,
                     ),
                     onChanged: (v) {
@@ -318,6 +379,20 @@ class _EditTransactionSheetState extends State<EditTransactionSheet> {
                     },
                   ),
                 ),
+                if (_lines.length > 1)
+                  IconButton(
+                    icon: const Icon(Icons.delete_outline, size: 20),
+                    tooltip: 'Remove line',
+                    constraints: const BoxConstraints(
+                      minWidth: 48,
+                      minHeight: 48,
+                    ),
+                    color: Theme.of(context).colorScheme.error,
+                    onPressed: () {
+                      line.dispose();
+                      setState(() => _lines.remove(line));
+                    },
+                  ),
               ],
             ),
           ],
@@ -328,14 +403,20 @@ class _EditTransactionSheetState extends State<EditTransactionSheet> {
 }
 
 class _EditLine {
-  final String itemName;
+  final TextEditingController nameController;
   int quantity;
   int price;
   final TextEditingController priceController;
 
   _EditLine({
-    required this.itemName,
+    required String itemName,
     required this.quantity,
     required this.price,
-  }) : priceController = TextEditingController(text: formatMinorPlain(price));
+  }) : nameController = TextEditingController(text: itemName),
+       priceController = TextEditingController(text: formatMinorPlain(price));
+
+  void dispose() {
+    nameController.dispose();
+    priceController.dispose();
+  }
 }

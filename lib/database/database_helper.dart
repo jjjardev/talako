@@ -11,6 +11,7 @@ import '../models/customer.dart';
 import '../models/transaction.dart';
 import '../models/transaction_item.dart';
 import '../utils/app_logger.dart';
+import '../utils/date_format.dart';
 import '../utils/money.dart';
 
 class DatabaseHelper {
@@ -275,7 +276,7 @@ class DatabaseHelper {
     if (oldVersion < 2) {
       final credits = await db.query('credits');
       await db.execute('''
-        CREATE TABLE transactions (
+        CREATE TABLE IF NOT EXISTS transactions (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           customer_id INTEGER NOT NULL,
           date TEXT NOT NULL,
@@ -286,7 +287,7 @@ class DatabaseHelper {
         )
       ''');
       await db.execute('''
-        CREATE TABLE transaction_items (
+        CREATE TABLE IF NOT EXISTS transaction_items (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           transaction_id INTEGER NOT NULL,
           item_name TEXT NOT NULL,
@@ -317,24 +318,40 @@ class DatabaseHelper {
       await db.execute('DROP TABLE IF EXISTS credits');
     }
     if (oldVersion < 3) {
-      await db.execute(
-        "ALTER TABLE items ADD COLUMN usage_type TEXT NOT NULL DEFAULT 'retail_only'",
+      // Idempotent (A-08): a partially-applied earlier upgrade can be retried.
+      await _ensureColumn(
+        db,
+        'items',
+        'usage_type',
+        "TEXT NOT NULL DEFAULT 'retail_only'",
       );
-      await db.execute(
-        "ALTER TABLE items ADD COLUMN stock_status TEXT NOT NULL DEFAULT 'well_stocked'",
+      await _ensureColumn(
+        db,
+        'items',
+        'stock_status',
+        "TEXT NOT NULL DEFAULT 'well_stocked'",
       );
-      await db.execute(
-        "ALTER TABLE items ADD COLUMN freshness_status TEXT NOT NULL DEFAULT 'fresh'",
+      await _ensureColumn(
+        db,
+        'items',
+        'freshness_status',
+        "TEXT NOT NULL DEFAULT 'fresh'",
       );
-      await db.execute(
-        'ALTER TABLE items ADD COLUMN perishable INTEGER NOT NULL DEFAULT 0',
+      await _ensureColumn(
+        db,
+        'items',
+        'perishable',
+        'INTEGER NOT NULL DEFAULT 0',
       );
-      await db.execute('ALTER TABLE items ADD COLUMN notes TEXT');
-      await db.execute('ALTER TABLE items ADD COLUMN last_status_updated TEXT');
-      await db.execute('ALTER TABLE items ADD COLUMN last_restocked TEXT');
-      await db.execute('ALTER TABLE transactions ADD COLUMN dish_id INTEGER');
-      await db.execute(
-        'ALTER TABLE transactions ADD COLUMN is_owner_consumption INTEGER NOT NULL DEFAULT 0',
+      await _ensureColumn(db, 'items', 'notes', 'TEXT');
+      await _ensureColumn(db, 'items', 'last_status_updated', 'TEXT');
+      await _ensureColumn(db, 'items', 'last_restocked', 'TEXT');
+      await _ensureColumn(db, 'transactions', 'dish_id', 'INTEGER');
+      await _ensureColumn(
+        db,
+        'transactions',
+        'is_owner_consumption',
+        'INTEGER NOT NULL DEFAULT 0',
       );
       await _createInventoryTables(db);
     }
@@ -441,6 +458,47 @@ class DatabaseHelper {
     await _backupBeforeVersion(db, 7);
 
     await db.transaction((txn) async {
+      // A-07: items whose names differ only by case/whitespace would violate
+      // v7's COLLATE NOCASE UNIQUE and brick every launch. Merge them
+      // deterministically into the lowest-id row (repointing receipt lines
+      // and spoilage) instead of throwing forever. The denormalized
+      // item_name on past receipts is preserved verbatim for audit.
+      final dupGroups = await txn.rawQuery('''
+      SELECT LOWER(TRIM(name)) AS norm
+      FROM items
+      GROUP BY norm
+      HAVING COUNT(*) > 1
+    ''');
+      final tables = await txn.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='table'",
+      );
+      final tableNames = tables.map((r) => r['name'].toString()).toSet();
+      for (final group in dupGroups) {
+        final rows = await txn.rawQuery(
+          'SELECT id FROM items WHERE LOWER(TRIM(name)) = ? ORDER BY id ASC',
+          [group['norm']],
+        );
+        if (rows.length < 2) continue;
+        final keepId = (rows.first['id'] as num).toInt();
+        for (final row in rows.skip(1)) {
+          final dupId = (row['id'] as num).toInt();
+          await txn.update(
+            'transaction_items',
+            {'item_id': keepId},
+            where: 'item_id = ?',
+            whereArgs: [dupId],
+          );
+          if (tableNames.contains('spoilage_log')) {
+            await txn.update(
+              'spoilage_log',
+              {'item_id': keepId},
+              where: 'item_id = ?',
+              whereArgs: [dupId],
+            );
+          }
+          await txn.delete('items', where: 'id = ?', whereArgs: [dupId]);
+        }
+      }
       final duplicates = await txn.rawQuery('''
       SELECT LOWER(TRIM(name)) AS norm, GROUP_CONCAT(name, ' | ') AS names
       FROM items
@@ -497,19 +555,33 @@ class DatabaseHelper {
       FROM transaction_items ti
     ''');
 
-      final spoilageColumns = await txn.rawQuery(
-        'PRAGMA table_info(spoilage_log)',
+      final spoilageTables = await txn.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='spoilage_log'",
       );
-      final hasItemId = spoilageColumns.any((c) => c['name'] == 'item_id');
-      if (hasItemId) {
-        await txn.execute('''
-        INSERT INTO spoilage_log_v7 (id, item_id, estimated_value, note, date)
-        SELECT s.id,
-          CASE WHEN EXISTS (SELECT 1 FROM items_v7 i WHERE i.id = s.item_id)
-            THEN s.item_id ELSE NULL END,
-          CAST(ROUND(s.estimated_value * 100) AS INTEGER), s.note, s.date
-        FROM spoilage_log s
-      ''');
+      if (spoilageTables.isNotEmpty) {
+        final spoilageColumns = await txn.rawQuery(
+          'PRAGMA table_info(spoilage_log)',
+        );
+        final hasItemId = spoilageColumns.any((c) => c['name'] == 'item_id');
+        if (hasItemId) {
+          await txn.execute('''
+          INSERT INTO spoilage_log_v7 (id, item_id, estimated_value, note, date)
+          SELECT s.id,
+            CASE WHEN EXISTS (SELECT 1 FROM items_v7 i WHERE i.id = s.item_id)
+              THEN s.item_id ELSE NULL END,
+            CAST(ROUND(s.estimated_value * 100) AS INTEGER), s.note, s.date
+          FROM spoilage_log s
+        ''');
+        } else {
+          // A-09: legacy table without item_id — keep the rows with NULL
+          // item instead of silently discarding the loss history.
+          await txn.execute('''
+          INSERT INTO spoilage_log_v7 (id, item_id, estimated_value, note, date)
+          SELECT s.id, NULL,
+            CAST(ROUND(s.estimated_value * 100) AS INTEGER), s.note, s.date
+          FROM spoilage_log s
+        ''');
+        }
       }
 
       await txn.execute('''
@@ -596,6 +668,7 @@ class DatabaseHelper {
     String definition,
   ) async {
     final cols = await db.rawQuery('PRAGMA table_info($table)');
+    if (cols.isEmpty) return; // table does not exist yet in this version
     if (!cols.any((c) => c['name'] == name)) {
       await db.execute('ALTER TABLE $table ADD COLUMN $name $definition');
     }
@@ -614,12 +687,21 @@ class DatabaseHelper {
     }
   }
 
-  Future<void> checkpoint() async {
+  /// Attempts a WAL checkpoint. Returns false when the checkpoint was busy
+  /// (rows may still live only in the -wal sidecar) or failed — callers that
+  /// copy the main file must then use sidecar-inclusive copies (A-04).
+  Future<bool> checkpoint() async {
     try {
       final db = await database;
-      await db.execute('PRAGMA wal_checkpoint(TRUNCATE)');
+      final rows = await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+      if (rows.isNotEmpty) {
+        final busy = (rows.first['busy'] as num?)?.toInt() ?? 0;
+        return busy == 0;
+      }
+      return true;
     } catch (e, s) {
       logError('db-checkpoint', e, s);
+      return false;
     }
   }
 
@@ -631,6 +713,7 @@ class DatabaseHelper {
       .replaceAll('_', '\\_');
 
   Future<int> insertItem(Item item) async {
+    if (item.price < 0) throw ArgumentError('Item price cannot be negative');
     final db = await database;
     return await db.insert('items', item.toMap());
   }
@@ -656,6 +739,7 @@ class DatabaseHelper {
   }
 
   Future<int> updateItem(Item item) async {
+    if (item.price < 0) throw ArgumentError('Item price cannot be negative');
     final db = await database;
     return await db.update(
       'items',
@@ -789,11 +873,32 @@ class DatabaseHelper {
   Future<Customer?> getCustomerByName(String name) async {
     final db = await database;
     final result = await db.rawQuery(
-      'SELECT * FROM customers WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1',
+      'SELECT * FROM customers WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) ORDER BY id ASC LIMIT 1',
       [name],
     );
     if (result.isEmpty) return null;
     return Customer.fromMap(result.first);
+  }
+
+  /// Atomic get-or-create (A-14): the check and insert run in one transaction
+  /// so concurrent calls cannot create duplicate same-name customers.
+  Future<Customer> getOrCreateCustomer(String name) async {
+    final trimmed = name.trim();
+    final db = await database;
+    return db.transaction((txn) async {
+      final existing = await txn.rawQuery(
+        'SELECT * FROM customers WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) ORDER BY id ASC LIMIT 1',
+        [trimmed],
+      );
+      if (existing.isNotEmpty) return Customer.fromMap(existing.first);
+      final id = await txn.insert('customers', Customer(name: trimmed).toMap());
+      final created = await txn.query(
+        'customers',
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      return Customer.fromMap(created.first);
+    });
   }
 
   // ─── Transactions ───────────────────────────────────────────────────
@@ -857,11 +962,9 @@ class DatabaseHelper {
     return (rows.first['total'] as num).toInt();
   }
 
-  Future<int> getAllOverdueTotal({int days = 14}) async {
+  Future<int> getAllOverdueTotal({int days = kOverdueDays}) async {
     final db = await database;
-    final cutoff = DateTime.now()
-        .subtract(Duration(days: days))
-        .toIso8601String();
+    final cutoff = overdueCutoffDay(days: days).toIso8601String();
     final rows = await db.rawQuery(
       '''
       SELECT COALESCE(SUM(total_amount - paid_amount), 0) AS total
@@ -874,11 +977,9 @@ class DatabaseHelper {
     return (rows.first['total'] as num).toInt();
   }
 
-  Future<int> getOverdueCountAll({int days = 14}) async {
+  Future<int> getOverdueCountAll({int days = kOverdueDays}) async {
     final db = await database;
-    final cutoff = DateTime.now()
-        .subtract(Duration(days: days))
-        .toIso8601String();
+    final cutoff = overdueCutoffDay(days: days).toIso8601String();
     final rows = await db.rawQuery(
       '''
       SELECT COUNT(*) AS cnt FROM transactions
@@ -905,9 +1006,7 @@ class DatabaseHelper {
 
   Future<Set<int>> getAllOverdueCustomerIds() async {
     final db = await database;
-    final cutoff = DateTime.now()
-        .subtract(const Duration(days: 14))
-        .toIso8601String();
+    final cutoff = overdueCutoffDay(days: kOverdueDays).toIso8601String();
     final result = await db.rawQuery(
       'SELECT DISTINCT customer_id FROM transactions WHERE customer_id IS NOT NULL AND paid_amount < total_amount AND is_owner_consumption = 0 AND is_cash_sale = 0 AND date < ?',
       [cutoff],
@@ -917,9 +1016,7 @@ class DatabaseHelper {
 
   Future<bool> hasOverdueTransactions(int customerId) async {
     final db = await database;
-    final cutoff = DateTime.now()
-        .subtract(const Duration(days: 14))
-        .toIso8601String();
+    final cutoff = overdueCutoffDay(days: kOverdueDays).toIso8601String();
     final result = await db.rawQuery(
       'SELECT COUNT(*) as cnt FROM transactions WHERE customer_id = ? AND paid_amount < total_amount AND is_owner_consumption = 0 AND is_cash_sale = 0 AND date < ?',
       [customerId, cutoff],
@@ -933,31 +1030,33 @@ class DatabaseHelper {
       SELECT c.id, c.name, c.created_at, MAX(t.date) as last_cleared
       FROM customers c
       INNER JOIN transactions t ON t.customer_id = c.id
-      WHERE c.id NOT IN (
-        SELECT DISTINCT customer_id FROM transactions WHERE paid_amount < total_amount AND is_owner_consumption = 0 AND is_cash_sale = 0
+      WHERE NOT EXISTS (
+        SELECT 1 FROM transactions o WHERE o.customer_id = c.id AND o.paid_amount < o.total_amount AND o.is_owner_consumption = 0 AND o.is_cash_sale = 0
       )
       GROUP BY c.id
       ORDER BY last_cleared DESC
     ''');
   }
 
+  /// Atomic conditional payment (A-01): a single UPDATE computes the clamped
+  /// new paid amount from the *current* row value, so interleaved payments
+  /// sum instead of last-writer-wins. Returns 0 when the receipt is already
+  /// fully paid (or amount <= 0) so callers never report a clamped no-op as
+  /// a recorded payment.
   Future<int> updateTransactionPayment(int transactionId, int amount) async {
+    if (amount <= 0) return 0;
     final db = await database;
-    final txn = await db.query(
-      'transactions',
-      where: 'id = ?',
-      whereArgs: [transactionId],
-    );
-    if (txn.isEmpty) return 0;
-    final total = (txn.first['total_amount'] as num).toInt();
-    final currentPaid = (txn.first['paid_amount'] as num).toInt();
-    final updatedPaid = clampMinor(currentPaid + amount, 0, total);
-    final status = updatedPaid >= total ? 'PAID' : 'ACTIVE';
-    return await db.update(
-      'transactions',
-      {'paid_amount': updatedPaid, 'status': status},
-      where: 'id = ?',
-      whereArgs: [transactionId],
+    return await db.rawUpdate(
+      '''
+      UPDATE transactions SET
+        paid_amount = CASE WHEN paid_amount + ? > total_amount
+                           THEN total_amount ELSE paid_amount + ? END,
+        status = CASE WHEN (CASE WHEN paid_amount + ? > total_amount
+                                  THEN total_amount ELSE paid_amount + ? END) >= total_amount
+                      THEN 'PAID' ELSE 'ACTIVE' END
+      WHERE id = ? AND paid_amount < total_amount
+      ''',
+      [amount, amount, amount, amount, transactionId],
     );
   }
 
@@ -1050,8 +1149,8 @@ class DatabaseHelper {
   ) async {
     final db = await database;
     var total = 0;
-    for (final item in items) {
-      total += (item['subtotal'] as num).toInt();
+    for (final item in _validatedLines(items)) {
+      total += item['subtotal'] as int;
     }
     final row = await db.query(
       'transactions',
@@ -1065,22 +1164,67 @@ class DatabaseHelper {
     return excess > 0 ? excess : 0;
   }
 
+  /// Validates and normalizes receipt lines at the DB boundary (A-12):
+  /// quantity must be an integer >= 1, price >= 0, name non-empty, and the
+  /// subtotal is always recomputed as qty x price (caller values ignored).
+  List<Map<String, dynamic>> _validatedLines(List<Map<String, dynamic>> items) {
+    final out = <Map<String, dynamic>>[];
+    for (final item in items) {
+      final name = (item['item_name'] as String? ?? '').trim();
+      if (name.isEmpty) throw ArgumentError('Item name cannot be empty');
+      final qtyNum = item['quantity'] as num?;
+      if (qtyNum == null || qtyNum % 1 != 0 || qtyNum < 1) {
+        throw ArgumentError('Quantity must be a whole number of at least 1');
+      }
+      final price = (item['price'] as num?)?.toInt() ?? -1;
+      if (price < 0) throw ArgumentError('Price cannot be negative');
+      final qty = qtyNum.toInt();
+      out.add({
+        'item_name': name,
+        'quantity': qty,
+        'price': price,
+        'subtotal': qty * price,
+      });
+    }
+    return out;
+  }
+
   Future<void> editTransactionItems(
     int transactionId,
     List<Map<String, dynamic>> items,
   ) async {
-    final db = await database;
+    await editTransactionItemsWithSnapshot(transactionId, items);
+  }
+
+  /// Edits lines and returns the pre-edit snapshot captured *inside* the
+  /// same transaction (A-03), so Undo restores exactly what was replaced —
+  /// never a snapshot read earlier in a separate query.
+  Future<Map<String, dynamic>?> editTransactionItemsWithSnapshot(
+    int transactionId,
+    List<Map<String, dynamic>> items,
+  ) async {
+    final validated = _validatedLines(items);
     var total = 0;
-    for (final item in items) {
-      total += (item['subtotal'] as num).toInt();
+    for (final item in validated) {
+      total += item['subtotal'] as int;
     }
-    await db.transaction((txn) async {
+    final db = await database;
+    return db.transaction((txn) async {
       final row = await txn.query(
         'transactions',
         where: 'id = ?',
         whereArgs: [transactionId],
       );
-      if (row.isEmpty) return;
+      if (row.isEmpty) return null;
+      final oldItems = await txn.query(
+        'transaction_items',
+        where: 'transaction_id = ?',
+        whereArgs: [transactionId],
+      );
+      final snapshot = <String, dynamic>{
+        'transaction': row.first,
+        'items': oldItems,
+      };
       // Preserve collected money: an overpayment is better than silent loss.
       final paid = (row.first['paid_amount'] as num).toInt();
       await txn.update(
@@ -1100,17 +1244,18 @@ class DatabaseHelper {
         where: 'transaction_id = ?',
         whereArgs: [transactionId],
       );
-      for (final item in items) {
+      for (final item in validated) {
         final itemId = await _resolveItemId(txn, item['item_name'] as String);
         await txn.insert('transaction_items', {
           'transaction_id': transactionId,
           'item_id': itemId,
           'item_name': item['item_name'],
-          'quantity': (item['quantity'] as num).toInt(),
-          'price': (item['price'] as num).toInt(),
-          'subtotal': (item['subtotal'] as num).toInt(),
+          'quantity': item['quantity'],
+          'price': item['price'],
+          'subtotal': item['subtotal'],
         });
       }
+      return snapshot;
     });
   }
 
@@ -1127,20 +1272,97 @@ class DatabaseHelper {
     return result.map((map) => TransactionItem.fromMap(map)).toList();
   }
 
+  /// Consistent snapshot (A-03): header + lines read in one transaction.
   Future<Map<String, dynamic>?> snapshotTransaction(int transactionId) async {
     final db = await database;
-    final txn = await db.query(
-      'transactions',
-      where: 'id = ?',
-      whereArgs: [transactionId],
+    return db.transaction((txn) async {
+      final rows = await txn.query(
+        'transactions',
+        where: 'id = ?',
+        whereArgs: [transactionId],
+      );
+      if (rows.isEmpty) return null;
+      final items = await txn.query(
+        'transaction_items',
+        where: 'transaction_id = ?',
+        whereArgs: [transactionId],
+      );
+      return {'transaction': rows.first, 'items': items};
+    });
+  }
+
+  /// Atomic snapshot+delete (A-03): a payment landing between snapshot and
+  /// delete can no longer be silently erased. Returns the pre-delete
+  /// snapshot, or null when the receipt does not exist (nothing deleted).
+  Future<Map<String, dynamic>?> deleteTransactionWithSnapshot(
+    int transactionId,
+  ) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(
+        'transactions',
+        where: 'id = ?',
+        whereArgs: [transactionId],
+      );
+      if (rows.isEmpty) return null;
+      final items = await txn.query(
+        'transaction_items',
+        where: 'transaction_id = ?',
+        whereArgs: [transactionId],
+      );
+      await txn.delete(
+        'transaction_items',
+        where: 'transaction_id = ?',
+        whereArgs: [transactionId],
+      );
+      await txn.delete(
+        'transactions',
+        where: 'id = ?',
+        whereArgs: [transactionId],
+      );
+      return {'transaction': rows.first, 'items': items};
+    });
+  }
+
+  /// Conditional snapshot restore (A-03): restores only when the live row
+  /// still carries the exact paid/total the Undo was created against.
+  Future<bool> restoreTransactionSnapshotIfUnchanged(
+    Map<String, dynamic> snapshot, {
+    required int expectedPaid,
+    required int expectedTotal,
+  }) async {
+    final transaction = Map<String, dynamic>.from(
+      snapshot['transaction'] as Map,
     );
-    if (txn.isEmpty) return null;
-    final items = await db.query(
-      'transaction_items',
-      where: 'transaction_id = ?',
-      whereArgs: [transactionId],
-    );
-    return {'transaction': txn.first, 'items': items};
+    final id = (transaction['id'] as num?)?.toInt();
+    if (id == null) return false;
+    final items = (snapshot['items'] as List)
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(
+        'transactions',
+        where: 'id = ? AND paid_amount = ? AND total_amount = ?',
+        whereArgs: [id, expectedPaid, expectedTotal],
+      );
+      if (rows.isEmpty) return false;
+      await txn.delete(
+        'transaction_items',
+        where: 'transaction_id = ?',
+        whereArgs: [id],
+      );
+      await txn.update(
+        'transactions',
+        transaction,
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      for (final item in items) {
+        await txn.insert('transaction_items', item);
+      }
+      return true;
+    });
   }
 
   Future<void> restoreTransactionSnapshot(Map<String, dynamic> snapshot) async {
@@ -1283,23 +1505,22 @@ class DatabaseHelper {
     });
   }
 
+  /// Atomic conditional reversal (A-01): mirror of [updateTransactionPayment].
+  /// Returns 0 when nothing was actually reversed.
   Future<int> reverseTransactionPayment(int transactionId, int amount) async {
+    if (amount <= 0) return 0;
     final db = await database;
-    final txn = await db.query(
-      'transactions',
-      where: 'id = ?',
-      whereArgs: [transactionId],
-    );
-    if (txn.isEmpty) return 0;
-    final total = (txn.first['total_amount'] as num).toInt();
-    final currentPaid = (txn.first['paid_amount'] as num).toInt();
-    final updatedPaid = clampMinor(currentPaid - amount, 0, total);
-    final status = updatedPaid >= total ? 'PAID' : 'ACTIVE';
-    return await db.update(
-      'transactions',
-      {'paid_amount': updatedPaid, 'status': status},
-      where: 'id = ?',
-      whereArgs: [transactionId],
+    return await db.rawUpdate(
+      '''
+      UPDATE transactions SET
+        paid_amount = CASE WHEN paid_amount - ? < 0
+                           THEN 0 ELSE paid_amount - ? END,
+        status = CASE WHEN (CASE WHEN paid_amount - ? < 0
+                                  THEN 0 ELSE paid_amount - ? END) >= total_amount
+                      THEN 'PAID' ELSE 'ACTIVE' END
+      WHERE id = ? AND paid_amount > 0
+      ''',
+      [amount, amount, amount, amount, transactionId],
     );
   }
 
@@ -1309,32 +1530,6 @@ class DatabaseHelper {
     final db = await database;
     String where = '''WHERE t.paid_amount < t.total_amount
         AND t.is_owner_consumption = 0 AND t.is_cash_sale = 0''';
-    final args = <dynamic>[];
-    if (transcribedToBook != null) {
-      where += ' AND t.transcribed_to_book = ?';
-      args.add(transcribedToBook ? 1 : 0);
-    }
-    return await db.rawQuery('''
-      SELECT c.id as customer_id, c.name as customer_name,
-        SUM(t.total_amount) as total_amount,
-        SUM(t.paid_amount) as paid_amount,
-        COUNT(t.id) as transaction_count,
-        MIN(t.date) as oldest_date,
-        MAX(t.date) as latest_date
-      FROM transactions t
-      INNER JOIN customers c ON c.id = t.customer_id
-      $where
-      GROUP BY c.id
-      ORDER BY MIN(t.date) ASC
-    ''', args);
-  }
-
-  Future<List<Map<String, dynamic>>> getGroupedActiveTransactions({
-    bool? transcribedToBook,
-  }) async {
-    final db = await database;
-    var where =
-        'WHERE t.paid_amount < t.total_amount AND t.is_owner_consumption = 0 AND t.is_cash_sale = 0';
     final args = <dynamic>[];
     if (transcribedToBook != null) {
       where += ' AND t.transcribed_to_book = ?';
@@ -1368,11 +1563,12 @@ class DatabaseHelper {
         'customerId is required for credit sales; set isCashSale or isOwnerConsumption',
       );
     }
+    final validated = _validatedLines(items);
     final db = await database;
     final date = DateTime.now().toIso8601String();
     var totalAmount = 0;
-    for (final item in items) {
-      totalAmount += (item['subtotal'] as num).toInt();
+    for (final item in validated) {
+      totalAmount += item['subtotal'] as int;
     }
     final paid = isCashSale ? totalAmount : 0;
     return await db.transaction<int>((txn) async {
@@ -1385,15 +1581,15 @@ class DatabaseHelper {
         'is_owner_consumption': isOwnerConsumption ? 1 : 0,
         'is_cash_sale': isCashSale ? 1 : 0,
       });
-      for (final item in items) {
+      for (final item in validated) {
         final itemId = await _resolveItemId(txn, item['item_name'] as String);
         await txn.insert('transaction_items', {
           'transaction_id': txnId,
           'item_id': itemId,
           'item_name': item['item_name'],
           'quantity': item['quantity'],
-          'price': (item['price'] as num).toInt(),
-          'subtotal': (item['subtotal'] as num).toInt(),
+          'price': item['price'],
+          'subtotal': item['subtotal'],
         });
       }
       return txnId;
@@ -1415,6 +1611,67 @@ class DatabaseHelper {
     return await db.insert('spoilage_log', entry.toMap());
   }
 
+  /// Atomic spoilage log (A-16): loss row + optional Out-of-Stock flip in one
+  /// transaction. Returns the new spoilage row id.
+  Future<int> insertSpoilageWithStatus(
+    SpoilageEntry entry, {
+    bool markEmpty = true,
+  }) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final id = await txn.insert('spoilage_log', entry.toMap());
+      if (markEmpty && entry.itemId != null) {
+        await txn.update(
+          'items',
+          {
+            'stock_status': 'out_of_stock',
+            'last_status_updated': DateTime.now().toIso8601String(),
+          },
+          where: 'id = ?',
+          whereArgs: [entry.itemId],
+        );
+      }
+      return id;
+    });
+  }
+
+  Future<int> deleteSpoilage(int id) async {
+    final db = await database;
+    return db.delete('spoilage_log', where: 'id = ?', whereArgs: [id]);
+  }
+
+  /// Captures current shelf status rows for Undo of restock/archive actions.
+  Future<List<Map<String, dynamic>>> statusSnapshotOf(List<int> itemIds) async {
+    if (itemIds.isEmpty) return [];
+    final db = await database;
+    final placeholders = List.filled(itemIds.length, '?').join(',');
+    return db.rawQuery(
+      'SELECT id, stock_status, last_status_updated, last_restocked '
+      'FROM items WHERE id IN ($placeholders)',
+      itemIds,
+    );
+  }
+
+  /// Restores a [statusSnapshotOf] capture in one transaction.
+  Future<void> restoreItemStatuses(List<Map<String, dynamic>> snapshot) async {
+    if (snapshot.isEmpty) return;
+    final db = await database;
+    await db.transaction((txn) async {
+      for (final row in snapshot) {
+        await txn.update(
+          'items',
+          {
+            'stock_status': row['stock_status'],
+            'last_status_updated': row['last_status_updated'],
+            'last_restocked': row['last_restocked'],
+          },
+          where: 'id = ?',
+          whereArgs: [row['id']],
+        );
+      }
+    });
+  }
+
   Future<List<SpoilageEntry>> getSpoilageLog({int limit = 100}) async {
     final db = await database;
     final result = await db.rawQuery(
@@ -1430,13 +1687,38 @@ class DatabaseHelper {
     return result.map(SpoilageEntry.fromMap).toList();
   }
 
-  Future<int> spoilageTotalSince(String isoSince) async {
+  Future<int> spoilageTotalSince(String isoSince, {String? isoBefore}) async {
     final db = await database;
-    final result = await db.rawQuery(
-      'SELECT COALESCE(SUM(estimated_value), 0) as total FROM spoilage_log WHERE date >= ?',
-      [isoSince],
-    );
+    final result = isoBefore == null
+        ? await db.rawQuery(
+            'SELECT COALESCE(SUM(estimated_value), 0) as total FROM spoilage_log WHERE date >= ?',
+            [isoSince],
+          )
+        : await db.rawQuery(
+            'SELECT COALESCE(SUM(estimated_value), 0) as total FROM spoilage_log WHERE date >= ? AND date < ?',
+            [isoSince, isoBefore],
+          );
     return (result.first['total'] as num).toInt();
+  }
+
+  /// Owner-use count in [isoSince, isoBefore) computed in SQL (A-18).
+  Future<int> countOwnerUseSince(String isoSince, String isoBefore) async {
+    final db = await database;
+    final rows = await db.rawQuery(
+      'SELECT COUNT(*) AS cnt FROM transactions WHERE is_owner_consumption = 1 AND date >= ? AND date < ?',
+      [isoSince, isoBefore],
+    );
+    return (rows.first['cnt'] as num).toInt();
+  }
+
+  /// Owner-use total in [isoSince, isoBefore) computed in SQL (A-18).
+  Future<int> ownerUseTotalSince(String isoSince, String isoBefore) async {
+    final db = await database;
+    final rows = await db.rawQuery(
+      'SELECT COALESCE(SUM(total_amount), 0) AS total FROM transactions WHERE is_owner_consumption = 1 AND date >= ? AND date < ?',
+      [isoSince, isoBefore],
+    );
+    return (rows.first['total'] as num).toInt();
   }
 
   Future<Map<String, dynamic>> markAllCustomerReceiptsPaid(
@@ -1480,23 +1762,44 @@ class DatabaseHelper {
     });
   }
 
-  Future<void> restorePaymentSnapshots(
+  /// Conditional bulk Undo (A-02): every receipt must still be at its
+  /// settled value (paid == total) before any row is touched; the whole
+  /// restore aborts atomically otherwise. Returns false when state diverged.
+  Future<bool> restorePaymentSnapshots(
     List<Map<String, dynamic>> snapshots,
   ) async {
-    if (snapshots.isEmpty) return;
+    if (snapshots.isEmpty) return true;
     final db = await database;
-    await db.transaction((txn) async {
+    return db.transaction((txn) async {
+      final totals = <int, int>{};
       for (final row in snapshots) {
-        await txn.update(
+        final id = (row['id'] as num).toInt();
+        final live = await txn.query(
+          'transactions',
+          columns: ['paid_amount', 'total_amount'],
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+        if (live.isEmpty) return false;
+        final paid = (live.first['paid_amount'] as num).toInt();
+        final total = (live.first['total_amount'] as num).toInt();
+        if (paid != total) return false;
+        totals[id] = total;
+      }
+      for (final row in snapshots) {
+        final id = (row['id'] as num).toInt();
+        final changed = await txn.update(
           'transactions',
           {
             'paid_amount': (row['paid_amount'] as num).toInt(),
             'status': row['status']?.toString() ?? 'ACTIVE',
           },
-          where: 'id = ?',
-          whereArgs: [row['id']],
+          where: 'id = ? AND paid_amount = ? AND total_amount = ?',
+          whereArgs: [id, totals[id], totals[id]],
         );
+        if (changed == 0) return false;
       }
+      return true;
     });
   }
 
@@ -1575,7 +1878,10 @@ class DatabaseHelper {
     };
   }
 
-  Future<Map<String, int>> getSalesSummarySince(String isoSince) async {
+  Future<Map<String, int>> getSalesSummarySince(
+    String isoSince, {
+    String? isoBefore,
+  }) async {
     final db = await database;
     final result = await db.rawQuery(
       '''
@@ -1585,9 +1891,9 @@ class DatabaseHelper {
         COALESCE(SUM(CASE WHEN is_cash_sale = 1 AND is_owner_consumption = 0 THEN total_amount ELSE 0 END), 0) AS cash_sales,
         COALESCE(SUM(CASE WHEN is_owner_consumption = 1 THEN total_amount ELSE 0 END), 0) AS owner_use
       FROM transactions
-      WHERE date >= ?
+      WHERE date >= ? AND (? IS NULL OR date < ?)
     ''',
-      [isoSince],
+      [isoSince, isoBefore, isoBefore],
     );
     final row = result.first;
     return {
@@ -1601,6 +1907,7 @@ class DatabaseHelper {
   Future<List<Map<String, dynamic>>> getTopItemsSince(
     String isoSince, {
     int limit = 5,
+    String? isoBefore,
   }) async {
     final db = await database;
     return await db.rawQuery(
@@ -1610,12 +1917,12 @@ class DatabaseHelper {
         SUM(ti.quantity) AS unit_count
       FROM transaction_items ti
       INNER JOIN transactions t ON t.id = ti.transaction_id
-      WHERE t.date >= ? AND t.is_owner_consumption = 0
+      WHERE t.date >= ? AND (? IS NULL OR t.date < ?) AND t.is_owner_consumption = 0
       GROUP BY norm_name
       ORDER BY order_count DESC
       LIMIT ?
     ''',
-      [isoSince, limit],
+      [isoSince, isoBefore, isoBefore, limit],
     );
   }
 
@@ -1648,11 +1955,15 @@ class DatabaseHelper {
     final db = await database;
     final payload = <String, dynamic>{};
     final counts = <String, int>{};
-    for (final table in backupTables) {
-      final rows = await db.query(table);
-      payload[table] = rows;
-      counts[table] = rows.length;
-    }
+    // One read transaction (A-15): the checksum certifies a single snapshot,
+    // never a torn mix of tables read at different moments.
+    await db.transaction((txn) async {
+      for (final table in backupTables) {
+        final rows = await txn.query(table);
+        payload[table] = rows;
+        counts[table] = rows.length;
+      }
+    });
     final data = <String, dynamic>{
       'app': 'TalaKo',
       'version': schemaVersion,
@@ -1666,6 +1977,10 @@ class DatabaseHelper {
 
   /// Computes the canonical backup checksum. Public so backup tooling and
   /// tests can construct valid current-format payloads.
+  ///
+  /// A-11: this FNV-1a checksum detects accidental corruption only. It is
+  /// publicly computable and provides NO authenticity — never treat a
+  /// matching checksum as proof a backup is untampered.
   static String computeBackupChecksum(Map<String, dynamic> data) =>
       DatabaseHelper.instance._checksumOf(data);
 
@@ -1726,6 +2041,9 @@ class DatabaseHelper {
         throw Exception('Backup checksum mismatch');
       }
     }
+
+    // A-10: reject phantom/invisible rows before touching the live DB.
+    _validateImportRows(data, version);
 
     final legacyUnits = version < 7;
     final db = await database;
@@ -1824,6 +2142,81 @@ class DatabaseHelper {
           )
       ''');
     });
+  }
+
+  /// Validates backup row shapes (A-10). Runs before any deletion so a
+  /// rejected payload leaves the live database fully intact.
+  void _validateImportRows(Map<String, dynamic> data, int version) {
+    final txns = data['transactions'] as List?;
+    final credits = data['credits'] as List?;
+    if (txns != null &&
+        credits != null &&
+        txns.isNotEmpty &&
+        credits.isNotEmpty) {
+      throw Exception(
+        'Backup contains both transactions and credits; refusing ambiguous import',
+      );
+    }
+    if (version >= 7) {
+      final counts = data['record_counts'];
+      if (counts is Map) {
+        // The five ledger tables are required; the dormant dishes tables
+        // are optional in the payload (export always writes them, import
+        // treats absence as empty) so hand-built v7 payloads stay valid.
+        for (final table in backupTables.sublist(0, 5)) {
+          if (!counts.containsKey(table) || data[table] is! List) {
+            throw Exception('Backup is missing table $table');
+          }
+        }
+      }
+    }
+    final customerIds = <dynamic>{
+      for (final raw in (data['customers'] as List? ?? const []))
+        if (raw is Map) raw['id'],
+    };
+    if (txns != null) {
+      for (final raw in txns) {
+        final m = Map<String, dynamic>.from(raw as Map);
+        final dateRaw = m['date']?.toString() ?? '';
+        if (DateTime.tryParse(dateRaw) == null) {
+          throw Exception('Backup transaction has an invalid date');
+        }
+        final total = (m['total_amount'] as num?) ?? 0;
+        final paid = (m['paid_amount'] as num?) ?? 0;
+        if (total < 0 || paid < 0) {
+          throw Exception('Backup transaction has a negative amount');
+        }
+        final owner = ((m['is_owner_consumption'] as num?) ?? 0).toInt();
+        final cash = ((m['is_cash_sale'] as num?) ?? 0).toInt();
+        if (version >= 7 && owner == 0 && cash == 0) {
+          if (!customerIds.contains(m['customer_id'])) {
+            throw Exception('Backup credit references a missing customer');
+          }
+        }
+      }
+    }
+    final items = data['transaction_items'] as List?;
+    if (items != null) {
+      for (final raw in items) {
+        final m = Map<String, dynamic>.from(raw as Map);
+        final qty = (m['quantity'] as num?) ?? 1;
+        final price = (m['price'] as num?) ?? 0;
+        final subtotal = (m['subtotal'] as num?) ?? 0;
+        if (version >= 7) {
+          if (qty % 1 != 0 || qty < 1) {
+            throw Exception('Backup item has an invalid quantity');
+          }
+          if (price < 0 || subtotal < 0) {
+            throw Exception('Backup item has a negative amount');
+          }
+          if (subtotal != qty * price) {
+            throw Exception('Backup item subtotal does not match qty x price');
+          }
+        } else if (qty < 0 || price < 0 || subtotal < 0) {
+          throw Exception('Backup item has a negative amount');
+        }
+      }
+    }
   }
 
   Map<String, dynamic> _itemRow(dynamic raw, bool legacyUnits) {
@@ -1931,6 +2324,9 @@ class DatabaseHelper {
   }
 
   /// Validates an incoming raw database without touching the live one.
+  /// A-05: version 0 (empty/table-less SQLite) and databases missing the
+  /// ledger tables for their declared version are rejected, so restoring
+  /// can never silently wipe the book with an empty shell.
   Future<void> validateRawDatabase(String sourcePath) async {
     final src = File(sourcePath);
     if (!await src.exists()) throw Exception('Database file not found');
@@ -1943,16 +2339,71 @@ class DatabaseHelper {
         singleInstance: false,
       );
       final version = await incoming.getVersion();
+      if (version == 0) {
+        throw Exception('Database file is empty or not a TalaKo database');
+      }
       if (version > schemaVersion) {
         throw Exception('Database is from a newer version of TalaKo');
+      }
+      if (version == 1) {
+        final tables = await incoming.rawQuery(
+          "SELECT name FROM sqlite_master WHERE type='table' AND name='credits'",
+        );
+        if (tables.isEmpty) {
+          throw Exception('Database is missing its legacy credits table');
+        }
+      } else {
+        await _verifyDatabaseContents(incoming, requireLedger: true);
       }
     } finally {
       await incoming?.close();
     }
   }
 
-  /// Replaces the live database with [sourcePath] after validation.
-  /// The original stays in place until validation succeeds.
+  /// Exports a single-file copy of the live database to [destPath] (A-04).
+  /// When the WAL checkpoint is busy, checkpoints a sidecar-inclusive temp
+  /// copy instead of copying a stale main file missing WAL rows. The copy
+  /// is validated before returning; failures throw (no silent stale export).
+  Future<void> exportRawDbTo(String destPath) async {
+    final src = File(await getDbFilePath());
+    if (!await src.exists()) throw Exception('No database file found');
+    final dest = File(destPath);
+    final checkpointed = await checkpoint();
+    if (checkpointed) {
+      await src.copy(dest.path);
+    } else {
+      final tmp = File('${src.path}.export_tmp');
+      await _copyDatabaseSidecars(src, tmp);
+      Database? probe;
+      try {
+        probe = await openDatabase(tmp.path, singleInstance: false);
+        await probe.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+      } finally {
+        await probe?.close();
+      }
+      await tmp.copy(dest.path);
+      for (final suffix in ['-wal', '-shm']) {
+        final s = File('${tmp.path}$suffix');
+        if (await s.exists()) await s.delete();
+      }
+      if (await tmp.exists()) await tmp.delete();
+    }
+    await _validateDatabaseCopy(destPath);
+  }
+
+  /// Forensic sidecar-inclusive copy of the live file (recovery screen):
+  /// copies main + -wal/-shm so nothing committed is silently missing.
+  Future<void> copyLiveDatabaseWithSidecars(String destPath) async {
+    final src = File(await getDbFilePath());
+    if (!await src.exists()) throw Exception('Database file not found');
+    final dest = File(destPath);
+    await _copyDatabaseSidecars(src, dest);
+  }
+
+  /// Replaces the live database with [sourcePath] (A-06): stages the incoming
+  /// file beside the live one, validates the staged copy, swaps it in while
+  /// keeping a `.bak_restore` copy until the new database opens cleanly.
+  /// A crash or failure mid-copy therefore leaves a recoverable database.
   Future<void> restoreRawDatabase(String sourcePath) async {
     await validateRawDatabase(sourcePath);
     final destination = await getDbFilePath();
@@ -1960,12 +2411,46 @@ class DatabaseHelper {
       await close();
       return;
     }
-    await close();
     final sourceFile = File(sourcePath);
-    for (final suffix in ['-wal', '-shm']) {
-      final sidecar = File('$destination$suffix');
-      if (await sidecar.exists()) await sidecar.delete();
+    final staging = File('$destination.restore_tmp');
+    final backup = File('$destination.bak_restore');
+
+    Future<void> deleteWithSidecars(File f) async {
+      for (final suffix in ['', '-wal', '-shm']) {
+        final s = File('${f.path}$suffix');
+        if (await s.exists()) await s.delete();
+      }
     }
-    await _copyDatabaseSidecars(sourceFile, File(destination));
+
+    Future<void> moveWithSidecars(File fromF, File toF) async {
+      for (final suffix in ['', '-wal', '-shm']) {
+        final s = File('${fromF.path}$suffix');
+        if (await s.exists()) await s.rename('${toF.path}$suffix');
+      }
+    }
+
+    await deleteWithSidecars(staging);
+    await _copyDatabaseSidecars(sourceFile, staging);
+    await validateRawDatabase(staging.path);
+
+    await close();
+    await deleteWithSidecars(backup);
+    final live = File(destination);
+    if (await live.exists()) {
+      await moveWithSidecars(live, backup);
+    }
+    try {
+      await moveWithSidecars(staging, live);
+      // Reopen (migrating if needed) to prove the swapped-in file works.
+      await database;
+    } catch (_) {
+      await close();
+      await deleteWithSidecars(live);
+      if (await backup.exists()) {
+        await moveWithSidecars(backup, live);
+      }
+      rethrow;
+    }
+    await deleteWithSidecars(backup);
   }
 }

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../utils/app_colors.dart';
+
 enum UsageType { retailOnly, ingredientOnly, both }
 
 extension UsageTypeX on UsageType {
@@ -41,14 +43,25 @@ extension StockStatusX on StockStatus {
     StockStatus.wellStocked => 'Well Stocked',
     StockStatus.runningLow => 'Running Low',
     StockStatus.outOfStock => 'Out of Stock',
-    StockStatus.cold => 'Cold / Dead',
+    StockStatus.cold => 'Archived',
   };
 
-  Color get color => switch (this) {
-    StockStatus.wellStocked => Colors.green,
-    StockStatus.runningLow => Colors.orange,
-    StockStatus.outOfStock => Colors.red,
-    StockStatus.cold => Colors.blueGrey,
+  /// Brightness-aware semantic pair (DA-03). Reuses the proven AppColors
+  /// pairs so shelf status text passes contrast in both themes.
+  ({Color surface, Color foreground}) colors(AppColors c) => switch (this) {
+    StockStatus.wellStocked => (
+      surface: c.successSurface,
+      foreground: c.successForeground,
+    ),
+    StockStatus.runningLow => (
+      surface: c.watchSurface,
+      foreground: c.watchForeground,
+    ),
+    StockStatus.outOfStock => (
+      surface: c.overdueSurface,
+      foreground: c.overdueForeground,
+    ),
+    StockStatus.cold => (surface: c.coldSurface, foreground: c.coldForeground),
   };
 
   /// Tap-cycle: Well → Low → Out → Well. Cold is Archive-only, not in tap loop.

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../providers/transactions_provider.dart';
 import '../providers/customers_provider.dart';
 import '../providers/inventory_provider.dart';
@@ -14,6 +15,9 @@ import 'customer_detail_screen.dart';
 import 'customers_screen.dart';
 import 'edit_transaction_sheet.dart';
 import '../widgets/alphabet_strip.dart';
+import '../widgets/empty_state.dart';
+import '../widgets/loading_state.dart';
+import '../widgets/status_pill.dart';
 
 class CollectionsScreen extends StatefulWidget {
   const CollectionsScreen({super.key});
@@ -24,12 +28,15 @@ class CollectionsScreen extends StatefulWidget {
 
 class _CollectionsScreenState extends State<CollectionsScreen> {
   String _searchQuery = '';
+  final TextEditingController _searchController = TextEditingController();
   final ScrollController _scroll = ScrollController();
   bool _alphaSort = false;
+  bool _showFullyPaidHint = false;
   final Map<int, GlobalKey> _groupKeys = {};
 
   @override
   void dispose() {
+    _searchController.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -40,6 +47,36 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<TransactionsProvider>().loadActiveTransactions();
     });
+    // DB-21: sort persists like grouping. DB-01: one-time swipe hint.
+    SharedPreferences.getInstance()
+        .then((p) {
+          if (!mounted) return;
+          setState(() {
+            _alphaSort = p.getBool('credit_alpha_sort') ?? false;
+            _showFullyPaidHint =
+                !(p.getBool('hint_fully_paid_dismissed') ?? false);
+          });
+        })
+        .catchError((_) {});
+  }
+
+  void _clearSearch() {
+    _searchQuery = '';
+    _searchController.clear();
+  }
+
+  void _dismissFullyPaidHint() {
+    setState(() => _showFullyPaidHint = false);
+    SharedPreferences.getInstance()
+        .then((p) => p.setBool('hint_fully_paid_dismissed', true))
+        .catchError((_) => true);
+  }
+
+  void _toggleAlphaSort(TransactionsProvider provider) {
+    setState(() => _alphaSort = !_alphaSort);
+    SharedPreferences.getInstance()
+        .then((p) => p.setBool('credit_alpha_sort', _alphaSort))
+        .catchError((_) => true);
   }
 
   @override
@@ -57,42 +94,6 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
               MaterialPageRoute(builder: (_) => const CustomersScreen()),
             ),
           ),
-          Consumer<TransactionsProvider>(
-            builder: (context, provider, _) {
-              if (provider.filter == CreditBookFilter.transcribed) {
-                return const SizedBox.shrink();
-              }
-              return Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (provider.isGrouped)
-                    IconButton(
-                      icon: Icon(_alphaSort ? Icons.sort_by_alpha : Icons.sort),
-                      tooltip: _alphaSort
-                          ? 'Sorted by customer name'
-                          : 'Sorted oldest first',
-                      onPressed: () => setState(() => _alphaSort = !_alphaSort),
-                    ),
-                  IconButton(
-                    icon: Icon(
-                      provider.isGrouped ? Icons.list_alt : Icons.merge_type,
-                    ),
-                    tooltip: provider.isGrouped
-                        ? 'Show individual'
-                        : 'Group by customer',
-                    onPressed: () {
-                      if (provider.isGrouped) {
-                        provider.setGrouped(false);
-                      } else {
-                        provider.loadGroupedTransactions();
-                        provider.setGrouped(true);
-                      }
-                    },
-                  ),
-                ],
-              );
-            },
-          ),
         ],
       ),
       body: Consumer<TransactionsProvider>(
@@ -100,6 +101,7 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
           return Column(
             children: [
               _filterRow(provider),
+              _viewModeRow(provider),
               Expanded(child: _buildBody(context, provider)),
             ],
           );
@@ -109,29 +111,107 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
   }
 
   Widget _filterRow(TransactionsProvider provider) {
+    // DB-21/DB-24: caption explains the selected filter in plain words.
+    final caption = switch (provider.filter) {
+      CreditBookFilter.allOpen =>
+        'Everything still owed, copied to the book or not',
+      CreditBookFilter.active =>
+        'Debts not yet copied to your physical notebook',
+      CreditBookFilter.transcribed => 'Copied to your physical notebook',
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          height: 48,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            children: [
+              for (final filter in CreditBookFilter.values)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    label: Text(
+                      filter == CreditBookFilter.transcribed &&
+                              provider.transcribedCount > 0
+                          ? '${filter.label} (${provider.transcribedCount})'
+                          : filter.label,
+                    ),
+                    selected: provider.filter == filter,
+                    onSelected: (_) {
+                      setState(_clearSearch);
+                      provider.setFilter(filter);
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 2),
+          child: Text(
+            caption,
+            style: TextStyle(
+              fontSize: 12,
+              color: AppColors.of(context).subtleText,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Labelled view controls (DB-12): no icon-only tooltips to decode.
+  Widget _viewModeRow(TransactionsProvider provider) {
+    if (provider.filter == CreditBookFilter.transcribed) {
+      return const SizedBox.shrink();
+    }
     return SizedBox(
       height: 48,
       child: ListView(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
         children: [
-          for (final filter in CreditBookFilter.values)
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: ChoiceChip(
+              label: const Text('Each receipt'),
+              selected: !provider.isGrouped,
+              onSelected: (_) => provider.setGrouped(false),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: ChoiceChip(
+              label: const Text('By customer'),
+              selected: provider.isGrouped,
+              onSelected: (_) {
+                provider.loadGroupedTransactions();
+                provider.setGrouped(true);
+              },
+            ),
+          ),
+          if (provider.isGrouped) ...[
             Padding(
               padding: const EdgeInsets.only(right: 8),
               child: ChoiceChip(
-                label: Text(
-                  filter == CreditBookFilter.transcribed &&
-                          provider.transcribedCount > 0
-                      ? '${filter.label} (${provider.transcribedCount})'
-                      : filter.label,
-                ),
-                selected: provider.filter == filter,
+                label: const Text('Oldest first'),
+                selected: !_alphaSort,
                 onSelected: (_) {
-                  setState(() => _searchQuery = '');
-                  provider.setFilter(filter);
+                  if (_alphaSort) _toggleAlphaSort(provider);
                 },
               ),
             ),
+            ChoiceChip(
+              label: const Text('A–Z name'),
+              selected: _alphaSort,
+              onSelected: (_) {
+                if (!_alphaSort) _toggleAlphaSort(provider);
+              },
+            ),
+          ],
         ],
       ),
     );
@@ -161,18 +241,19 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           child: TextField(
             key: const Key('credit_search_field'),
+            controller: _searchController,
             decoration: InputDecoration(
               hintText:
                   grouped || provider.filter == CreditBookFilter.transcribed
                   ? 'Search customers...'
-                  : 'Search by name...',
+                  : 'Search customer or item...',
               prefixIcon: const Icon(Icons.search, size: 20),
               suffixIcon: _searchQuery.isEmpty
                   ? null
                   : IconButton(
                       icon: const Icon(Icons.clear),
                       tooltip: 'Clear search',
-                      onPressed: () => setState(() => _searchQuery = ''),
+                      onPressed: () => setState(_clearSearch),
                     ),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(10),
@@ -183,9 +264,38 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
             onChanged: (v) => setState(() => _searchQuery = v),
           ),
         ),
+        if (_showFullyPaidHint &&
+            !grouped &&
+            provider.filter != CreditBookFilter.transcribed &&
+            provider.activeTransactions.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 2, 6, 2),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Tip: swipe a receipt right — or tap ⋮ — to mark it Fully paid.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppColors.of(context).subtleText,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close, size: 18),
+                  tooltip: 'Dismiss tip',
+                  constraints: const BoxConstraints(
+                    minWidth: 48,
+                    minHeight: 48,
+                  ),
+                  onPressed: _dismissFullyPaidHint,
+                ),
+              ],
+            ),
+          ),
         Expanded(
           child: provider.isLoading
-              ? const Center(child: CircularProgressIndicator())
+              ? const LoadingState(label: 'Loading credit book…')
               : provider.error != null
               ? _buildError(context, provider)
               : !hasData
@@ -206,30 +316,12 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
   }
 
   Widget _buildNoResults(BuildContext context) {
-    return Center(
-      child: SingleChildScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(Icons.search_off, size: 56, color: Colors.grey),
-            const SizedBox(height: 12),
-            Text(
-              'No results for "$_searchQuery"',
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 16, color: Colors.grey),
-            ),
-            const SizedBox(height: 12),
-            FilledButton.icon(
-              style: FilledButton.styleFrom(backgroundColor: Colors.teal),
-              onPressed: () => setState(() => _searchQuery = ''),
-              icon: const Icon(Icons.clear),
-              label: const Text('Clear search'),
-            ),
-          ],
-        ),
-      ),
+    return EmptyState(
+      icon: Icons.search_off,
+      message: 'No results for "$_searchQuery"',
+      actionLabel: 'Clear search',
+      actionIcon: Icons.clear,
+      onAction: () => setState(_clearSearch),
     );
   }
 
@@ -250,7 +342,10 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
             Text(
               provider.error ?? '',
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 13, color: Colors.grey),
+              style: TextStyle(
+                fontSize: 13,
+                color: AppColors.of(context).subtleText,
+              ),
             ),
             const SizedBox(height: 16),
             FilledButton.icon(
@@ -267,62 +362,103 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
   Widget _buildEmpty(BuildContext context, TransactionsProvider provider) {
     final transcribed = provider.transcribedCount;
     final isTranscribed = provider.filter == CreditBookFilter.transcribed;
-    return Center(
-      child: SingleChildScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              isTranscribed
-                  ? Icons.menu_book_outlined
-                  : Icons.receipt_long_outlined,
-              size: 64,
-              color: Colors.grey,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              isTranscribed ? 'No transcribed entries yet' : 'No active debts',
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 18, color: Colors.grey),
-            ),
-            const SizedBox(height: 12),
-            if (isTranscribed)
-              FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: Colors.teal),
-                onPressed: () => provider.setFilter(CreditBookFilter.active),
-                icon: const Icon(Icons.receipt_long, size: 18),
-                label: const Text('View active credits'),
-              )
-            else ...[
-              FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: Colors.teal),
-                onPressed: () => _openAddCredit(context),
-                icon: const Icon(Icons.add),
-                label: const Text('Record a credit'),
-              ),
-              if (provider.filter == CreditBookFilter.active &&
-                  transcribed > 0) ...[
-                const SizedBox(height: 8),
-                TextButton.icon(
-                  onPressed: () =>
-                      provider.setFilter(CreditBookFilter.transcribed),
-                  icon: const Icon(Icons.menu_book_outlined, size: 18),
-                  label: Text('View transcribed ($transcribed)'),
-                ),
-              ],
-            ],
-            const SizedBox(height: 8),
+    return EmptyState(
+      icon: isTranscribed
+          ? Icons.menu_book_outlined
+          : Icons.receipt_long_outlined,
+      message: isTranscribed ? 'No transcribed entries yet' : 'No active debts',
+      actionLabel: isTranscribed ? 'View active credits' : 'Record a credit',
+      actionIcon: isTranscribed ? Icons.receipt_long : Icons.add,
+      onAction: () => isTranscribed
+          ? provider.setFilter(CreditBookFilter.active)
+          : _openAddCredit(context),
+      secondaryAction: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (!isTranscribed &&
+              provider.filter == CreditBookFilter.active &&
+              transcribed > 0)
             TextButton.icon(
-              onPressed: () => _restoreBackup(context, provider),
-              icon: const Icon(Icons.restore, size: 18),
-              label: const Text('Restore a backup'),
+              onPressed: () => provider.setFilter(CreditBookFilter.transcribed),
+              icon: const Icon(Icons.menu_book_outlined, size: 18),
+              label: Text('View transcribed ($transcribed)'),
             ),
-          ],
-        ),
+          TextButton.icon(
+            onPressed: () => _restoreBackup(context, provider),
+            icon: const Icon(Icons.restore, size: 18),
+            label: const Text('Restore a backup'),
+          ),
+        ],
       ),
     );
+  }
+
+  /// Shared by swipe and the ⋮ menu (DB-01/DB-02): confirm, pay remaining
+  /// in full, offer revalidated Undo. Always returns false (the provider
+  /// reload re-renders the book; the tile itself is never dismissed).
+  Future<bool> _markFullyPaid(
+    BuildContext context,
+    TransactionsProvider provider,
+    ActiveTransaction t,
+  ) async {
+    final amountPaid = t.remaining;
+    if (amountPaid <= 0) return false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Mark ${t.customerName} fully paid?'),
+        content: Text(
+          'Remaining ${formatCurrency(amountPaid)} will be settled.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Yes, fully paid'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return false;
+    final paidBefore = await provider.getPaidAmount(t.id);
+    final success = await provider.processPayment(t.id, amountPaid);
+    if (!context.mounted) return false;
+    final messenger = ScaffoldMessenger.of(context);
+    if (!success) {
+      showAutoDismissSnackBar(
+        messenger,
+        message: 'Could not record payment. Please try again.',
+      );
+      return false;
+    }
+    _dismissFullyPaidHint();
+    showAutoDismissSnackBar(
+      messenger,
+      message: '${t.customerName} fully paid · ${formatCurrency(amountPaid)}',
+      icon: Icons.check_circle,
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () async {
+          messenger.clearSnackBars();
+          if (paidBefore == null) return;
+          final reversed = await provider.reversePaymentIfUnchanged(
+            t.id,
+            amountPaid,
+            paidBefore + amountPaid,
+          );
+          if (!reversed) {
+            showAutoDismissSnackBar(
+              messenger,
+              message: 'Receipt changed — undo unavailable.',
+            );
+          }
+        },
+      ),
+    );
+    return false;
   }
 
   Widget _buildIndividualList(TransactionsProvider provider) {
@@ -330,7 +466,7 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
     return ListView.builder(
       controller: _scroll,
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.only(bottom: 80, left: 8, right: 8),
+      padding: const EdgeInsets.only(bottom: 80, left: 12, right: 12),
       itemCount: items.length,
       itemBuilder: (context, index) {
         final t = items[index];
@@ -340,8 +476,8 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
           background: Container(
             alignment: Alignment.centerLeft,
             padding: const EdgeInsets.only(left: 20),
-            color: Colors.green.shade600,
-            child: const Column(
+            color: AppColors.of(context).paidSurface,
+            child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Icon(Icons.payments, color: Colors.white),
@@ -353,72 +489,12 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
               ],
             ),
           ),
-          confirmDismiss: (_) async {
-            final amountPaid = t.remaining;
-            final ok = await showDialog<bool>(
-              context: context,
-              builder: (ctx) => AlertDialog(
-                title: Text('Mark ${t.customerName} fully paid?'),
-                content: Text(
-                  'Remaining ${formatCurrency(amountPaid)} '
-                  'will be settled.',
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(ctx, false),
-                    child: const Text('Cancel'),
-                  ),
-                  FilledButton(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: Colors.green.shade700,
-                    ),
-                    onPressed: () => Navigator.pop(ctx, true),
-                    child: const Text('Yes, fully paid'),
-                  ),
-                ],
-              ),
-            );
-            if (ok != true) return false;
-            final paidBefore = await provider.getPaidAmount(t.id);
-            final success = await provider.processPayment(t.id, amountPaid);
-            if (!context.mounted) return false;
-            final messenger = ScaffoldMessenger.of(context);
-            if (!success) {
-              showAutoDismissSnackBar(
-                messenger,
-                message: 'Could not record payment. Please try again.',
-              );
-              return false;
-            }
-            showAutoDismissSnackBar(
-              messenger,
-              message:
-                  '${t.customerName} fully paid · ${formatCurrency(amountPaid)}',
-              action: SnackBarAction(
-                label: 'Undo',
-                onPressed: () async {
-                  messenger.clearSnackBars();
-                  if (paidBefore == null) return;
-                  final reversed = await provider.reversePaymentIfUnchanged(
-                    t.id,
-                    amountPaid,
-                    paidBefore + amountPaid,
-                  );
-                  if (!reversed) {
-                    showAutoDismissSnackBar(
-                      messenger,
-                      message: 'Receipt changed — undo unavailable.',
-                    );
-                  }
-                },
-              ),
-            );
-            return false;
-          },
+          confirmDismiss: (_) => _markFullyPaid(context, provider, t),
           child: _TransactionTile(
             t: t,
             showBadge: provider.filter == CreditBookFilter.allOpen,
             onLongPress: () => _showTransactionActions(context, t),
+            onMore: () => _showTransactionActions(context, t),
             onOpenCustomer: () => _openCustomerDetail(
               context,
               GroupedCustomer(
@@ -441,13 +517,14 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
     final items = _filteredTranscribed(provider);
     return ListView.builder(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.only(bottom: 80, left: 8, right: 8),
+      padding: const EdgeInsets.only(bottom: 80, left: 12, right: 12),
       itemCount: items.length,
       itemBuilder: (context, index) {
         final t = items[index];
         return _TranscribedTile(
           t: t,
           onLongPress: () => _showTransactionActions(context, t),
+          onMore: () => _showTransactionActions(context, t),
           onPay: t.isPaid
               ? null
               : () => openPayFlow(
@@ -477,6 +554,9 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
 
   Widget _buildGroupedList(TransactionsProvider provider) {
     final groups = _filteredGrouped(provider);
+    // B-10: prune scroll keys for customers no longer in the book.
+    final liveIds = groups.map((g) => g.customerId).toSet();
+    _groupKeys.removeWhere((id, _) => !liveIds.contains(id));
     final sorted = _alphaSort
         ? ([...groups]..sort(
             (a, b) => a.customerName.toLowerCase().compareTo(
@@ -487,7 +567,7 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
     final list = ListView.builder(
       controller: _scroll,
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.only(bottom: 80, left: 8, right: 28),
+      padding: const EdgeInsets.only(bottom: 80, left: 12, right: 32),
       itemCount: sorted.length,
       itemBuilder: (context, index) {
         final g = sorted[index];
@@ -541,9 +621,6 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
       builder: (_) => const AddCreditSheet(),
     );
     if (context.mounted) await provider.loadActiveTransactions();
@@ -555,13 +632,29 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
   ) async {
     final action = await showModalBottomSheet<String>(
       context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  t.customerName,
+                  style: Theme.of(ctx).textTheme.titleMedium,
+                ),
+              ),
+            ),
+            if (!t.isPaid)
+              ListTile(
+                leading: Icon(
+                  Icons.payments,
+                  color: AppColors.of(ctx).paidSurface,
+                ),
+                title: Text('Mark fully paid ${formatCurrency(t.remaining)}'),
+                onTap: () => Navigator.pop(ctx, 'payfull'),
+              ),
             // Owner-use rows are not book debts (spec T5): never offer
             // transcription for them.
             if (!t.isOwnerConsumption)
@@ -590,14 +683,15 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
     );
     if (action == null || !context.mounted) return;
     final provider = context.read<TransactionsProvider>();
+    if (action == 'payfull') {
+      await _markFullyPaid(context, provider, t);
+      return;
+    }
     if (action == 'edit') {
       await showModalBottomSheet(
         context: context,
         isScrollControlled: true,
         useSafeArea: true,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-        ),
         builder: (_) => EditTransactionSheet(transaction: t),
       );
       return;
@@ -673,12 +767,15 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
       ),
     );
     if (confirmed != true || !context.mounted) return;
-    final error = await BackupService.pickAndImportJson();
+    // B-03: a cancelled picker is not a successful restore.
+    final outcome = await BackupService.pickAndImportJsonDetailed();
     if (!context.mounted) return;
-    if (error != null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(error)));
+    if (outcome.isCancelled) return;
+    if (!outcome.isSuccess) {
+      showAutoDismissSnackBar(
+        ScaffoldMessenger.of(context),
+        message: outcome.errorMessage ?? 'Import failed. Please try again.',
+      );
       return;
     }
     await Future.wait([
@@ -687,30 +784,29 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
       provider.loadActiveTransactions(),
     ]);
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Backup restored successfully')),
+      showAutoDismissSnackBar(
+        ScaffoldMessenger.of(context),
+        message: 'Backup restored successfully',
+        icon: Icons.check_circle,
       );
     }
   }
 
+  bool _matchesSearch(ActiveTransaction t) {
+    // DB-20: search matches customer name or any sold item name.
+    final q = _searchQuery.toLowerCase();
+    return t.customerName.toLowerCase().contains(q) ||
+        t.items.any((i) => i.itemName.toLowerCase().contains(q));
+  }
+
   List<ActiveTransaction> _filteredIndividual(TransactionsProvider provider) {
     if (_searchQuery.isEmpty) return provider.activeTransactions;
-    return provider.activeTransactions
-        .where(
-          (t) =>
-              t.customerName.toLowerCase().contains(_searchQuery.toLowerCase()),
-        )
-        .toList();
+    return provider.activeTransactions.where(_matchesSearch).toList();
   }
 
   List<ActiveTransaction> _filteredTranscribed(TransactionsProvider provider) {
     if (_searchQuery.isEmpty) return provider.transcribedTransactions;
-    return provider.transcribedTransactions
-        .where(
-          (t) =>
-              t.customerName.toLowerCase().contains(_searchQuery.toLowerCase()),
-        )
-        .toList();
+    return provider.transcribedTransactions.where(_matchesSearch).toList();
   }
 
   List<GroupedCustomer> _filteredGrouped(TransactionsProvider provider) {
@@ -780,8 +876,8 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
                               '${provider.overdueCountAll > 0 ? ' · ${provider.overdueCountAll} receipt(s)' : ''}',
                               style: TextStyle(
                                 color: c.overdueForeground,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                                fontSize: 14,
                               ),
                             ),
                           ),
@@ -818,21 +914,26 @@ class _TransactionTile extends StatelessWidget {
   final ActiveTransaction t;
   final VoidCallback? onOpenCustomer;
   final VoidCallback? onLongPress;
+  final VoidCallback? onMore;
   final bool showBadge;
 
   const _TransactionTile({
     required this.t,
     this.onOpenCustomer,
     this.onLongPress,
+    this.onMore,
     this.showBadge = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final txnDate = DateTime.parse(t.date);
-    final daysAgo = DateTime.now().difference(txnDate).inDays;
-    final cutoff14 = DateTime.now().subtract(const Duration(days: 14));
-    final cutoff7 = DateTime.now().subtract(const Duration(days: 7));
+    // B-13: a malformed imported date must never crash tile build.
+    final txnDate = DateTime.tryParse(t.date) ?? DateTime(1970);
+    final daysAgo = calendarDaysAgoIso(t.date);
+    final todayDay = dateOnly(DateTime.now());
+    final cutoff14 = todayDay.subtract(const Duration(days: kOverdueDays));
+    final cutoff7 = todayDay.subtract(const Duration(days: 7));
+    final txnDay = dateOnly(txnDate);
 
     final c = AppColors.of(context);
     Color bgColor;
@@ -840,12 +941,12 @@ class _TransactionTile extends StatelessWidget {
     String statusLabel;
     String daysLabel;
     final formattedDate = formatDate(t.date);
-    if (txnDate.isBefore(cutoff14)) {
+    if (txnDay.isBefore(cutoff14)) {
       bgColor = c.overdueSurface;
       textColor = c.overdueForeground;
       statusLabel = 'Overdue';
       daysLabel = '$daysAgo days ago - $formattedDate';
-    } else if (txnDate.isBefore(cutoff7)) {
+    } else if (txnDay.isBefore(cutoff7)) {
       bgColor = c.watchSurface;
       textColor = c.watchForeground;
       statusLabel = 'Watch';
@@ -872,71 +973,60 @@ class _TransactionTile extends StatelessWidget {
               Row(
                 children: [
                   Expanded(
-                    child: GestureDetector(
-                      onTap: onOpenCustomer,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Flexible(
-                            child: Text(
-                              t.customerName,
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                                color: textColor,
+                    child: Semantics(
+                      button: onOpenCustomer != null,
+                      label: '${t.customerName} details',
+                      child: GestureDetector(
+                        onTap: onOpenCustomer,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (showBadge && t.transcribedToBook) ...[
+                              const TranscribedMark(),
+                              const SizedBox(width: 4),
+                            ],
+                            Flexible(
+                              child: Text(
+                                t.customerName,
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                  color: textColor,
+                                ),
                               ),
                             ),
-                          ),
-                          if (onOpenCustomer != null)
-                            Icon(
-                              Icons.chevron_right,
-                              size: 18,
-                              color: textColor.withValues(alpha: 0.6),
-                            ),
-                          if (showBadge && t.transcribedToBook) ...[
-                            const SizedBox(width: 4),
-                            const Tooltip(
-                              message: 'In physical book',
-                              child: Icon(
-                                Icons.menu_book,
-                                size: 16,
-                                color: Colors.teal,
+                            if (onOpenCustomer != null)
+                              Icon(
+                                Icons.chevron_right,
+                                size: 18,
+                                color: textColor.withValues(alpha: 0.6),
                               ),
-                            ),
                           ],
-                        ],
+                        ),
                       ),
                     ),
                   ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: bgColor,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: textColor.withValues(alpha: 0.4),
-                      ),
-                    ),
-                    child: Text(
-                      statusLabel,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: textColor,
-                      ),
-                    ),
+                  StatusPill(
+                    label: statusLabel,
+                    surface: bgColor,
+                    foreground: textColor,
                   ),
                   const SizedBox(width: 4),
                   Text(
                     daysLabel,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: textColor.withValues(alpha: 0.75),
-                    ),
+                    style: TextStyle(fontSize: 12, color: textColor),
                   ),
+                  if (onMore != null)
+                    IconButton(
+                      icon: const Icon(Icons.more_vert),
+                      tooltip: 'More actions for ${t.customerName}',
+                      constraints: const BoxConstraints(
+                        minWidth: 48,
+                        minHeight: 48,
+                      ),
+                      color: textColor,
+                      onPressed: onMore,
+                    ),
                 ],
               ),
               const SizedBox(height: 8),
@@ -962,10 +1052,7 @@ class _TransactionTile extends StatelessWidget {
                           padding: const EdgeInsets.symmetric(vertical: 2),
                           child: Text(
                             '${item.quantity} x ${formatCurrency(item.price)}',
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: textColor.withValues(alpha: 0.7),
-                            ),
+                            style: TextStyle(fontSize: 13, color: textColor),
                             textAlign: TextAlign.center,
                           ),
                         ),
@@ -985,7 +1072,7 @@ class _TransactionTile extends StatelessWidget {
                     ),
                 ],
               ),
-              const Divider(height: 16),
+              const Divider(height: 8),
               Row(
                 children: [
                   Text(
@@ -994,6 +1081,7 @@ class _TransactionTile extends StatelessWidget {
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
                       color: textColor,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                   const Spacer(),
@@ -1003,23 +1091,32 @@ class _TransactionTile extends StatelessWidget {
                       fontSize: 19,
                       fontWeight: FontWeight.bold,
                       color: textColor,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                   const SizedBox(width: 8),
-                  SizedBox(
-                    height: 48,
-                    child: ElevatedButton.icon(
-                      icon: const Icon(Icons.payments, size: 18),
-                      label: const Text('Pay', style: TextStyle(fontSize: 14)),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.green,
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
+                  Semantics(
+                    button: true,
+                    label:
+                        'Pay ${formatCurrency(t.remaining)} for ${t.customerName}',
+                    child: SizedBox(
+                      height: 48,
+                      child: ElevatedButton.icon(
+                        icon: const Icon(Icons.payments, size: 18),
+                        label: const Text(
+                          'Pay',
+                          style: TextStyle(fontSize: 14),
                         ),
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: c.paidSurface,
+                          foregroundColor: c.paidForeground,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                        ),
+                        onPressed: () => openPayFlow(context, t),
                       ),
-                      onPressed: () => openPayFlow(context, t),
                     ),
                   ),
                 ],
@@ -1037,12 +1134,14 @@ class _TranscribedTile extends StatelessWidget {
   final VoidCallback onLongPress;
   final VoidCallback onOpenCustomer;
   final VoidCallback? onPay;
+  final VoidCallback? onMore;
 
   const _TranscribedTile({
     required this.t,
     required this.onLongPress,
     required this.onOpenCustomer,
     this.onPay,
+    this.onMore,
   });
 
   @override
@@ -1066,7 +1165,7 @@ class _TranscribedTile extends StatelessWidget {
                     Text(
                       name,
                       style: const TextStyle(
-                        fontSize: 17,
+                        fontSize: 18,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
@@ -1075,54 +1174,57 @@ class _TranscribedTile extends StatelessWidget {
                       'Transcribed ${t.transcribedAt == null ? '' : formatDateShort(t.transcribedAt!)}',
                       style: TextStyle(
                         fontSize: 12,
-                        color: Colors.grey.shade600,
+                        color: AppColors.of(context).subtleText,
                       ),
                     ),
                   ],
                 ),
               ),
+              if (onMore != null)
+                IconButton(
+                  icon: const Icon(Icons.more_vert),
+                  tooltip: 'More actions for $name',
+                  constraints: const BoxConstraints(
+                    minWidth: 48,
+                    minHeight: 48,
+                  ),
+                  onPressed: onMore,
+                ),
               if (t.isPaid)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppColors.of(context).successSurface,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    'Paid',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.of(context).successForeground,
-                    ),
-                  ),
+                StatusPill(
+                  label: 'Paid',
+                  surface: AppColors.of(context).successSurface,
+                  foreground: AppColors.of(context).successForeground,
+                  bordered: false,
                 )
               else ...[
                 Text(
                   formatCurrency(t.remaining),
                   style: const TextStyle(
-                    fontSize: 18,
+                    fontSize: 19,
                     fontWeight: FontWeight.bold,
+                    fontFeatures: [FontFeature.tabularFigures()],
                   ),
                 ),
                 const SizedBox(width: 8),
-                SizedBox(
-                  height: 48,
-                  child: ElevatedButton.icon(
-                    icon: const Icon(Icons.payments, size: 18),
-                    label: const Text('Pay', style: TextStyle(fontSize: 14)),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.green,
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
+                Semantics(
+                  button: true,
+                  label: 'Pay ${formatCurrency(t.remaining)} for $name',
+                  child: SizedBox(
+                    height: 48,
+                    child: ElevatedButton.icon(
+                      icon: const Icon(Icons.payments, size: 18),
+                      label: const Text('Pay', style: TextStyle(fontSize: 14)),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.of(context).paidSurface,
+                        foregroundColor: AppColors.of(context).paidForeground,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
                       ),
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      onPressed: onPay,
                     ),
-                    onPressed: onPay,
                   ),
                 ),
               ],
@@ -1142,22 +1244,28 @@ class _GroupedTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final oldestDate = DateTime.parse(g.oldestDate);
-    final cutoff14 = DateTime.now().subtract(const Duration(days: 14));
-    final cutoff7 = DateTime.now().subtract(const Duration(days: 7));
+    final oldestDate = DateTime.tryParse(g.oldestDate) ?? DateTime(1970);
+    final todayDay = dateOnly(DateTime.now());
+    final cutoff14 = todayDay.subtract(const Duration(days: kOverdueDays));
+    final cutoff7 = todayDay.subtract(const Duration(days: 7));
+    final oldestDay = dateOnly(oldestDate);
 
     final c = AppColors.of(context);
     Color bgColor;
     Color textColor;
-    if (oldestDate.isBefore(cutoff14)) {
+    String statusLabel;
+    if (oldestDay.isBefore(cutoff14)) {
       bgColor = c.overdueSurface;
       textColor = c.overdueForeground;
-    } else if (oldestDate.isBefore(cutoff7)) {
+      statusLabel = 'Overdue';
+    } else if (oldestDay.isBefore(cutoff7)) {
       bgColor = c.watchSurface;
       textColor = c.watchForeground;
+      statusLabel = 'Watch';
     } else {
       bgColor = c.recentSurface;
       textColor = c.recentForeground;
+      statusLabel = 'Recent';
     }
 
     return Card(
@@ -1187,20 +1295,30 @@ class _GroupedTile extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
-                      color: textColor.withValues(alpha: 0.85),
+                      color: textColor,
                     ),
                   ),
                 ],
               ),
               const SizedBox(height: 6),
-              Text(
-                'Oldest: ${formatDateShort(g.oldestDate)}',
-                style: TextStyle(
-                  fontSize: 13,
-                  color: textColor.withValues(alpha: 0.8),
-                ),
+              // DB-15: text status, never color alone.
+              Row(
+                children: [
+                  StatusPill(
+                    label: statusLabel,
+                    surface: bgColor,
+                    foreground: textColor,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Oldest: ${formatDateShort(g.oldestDate)}',
+                      style: TextStyle(fontSize: 13, color: textColor),
+                    ),
+                  ),
+                ],
               ),
-              const Divider(height: 16),
+              const Divider(height: 8),
               Row(
                 children: [
                   Text(
@@ -1215,9 +1333,10 @@ class _GroupedTile extends StatelessWidget {
                   Text(
                     formatCurrency(g.remaining),
                     style: TextStyle(
-                      fontSize: 20,
+                      fontSize: 19,
                       fontWeight: FontWeight.bold,
                       color: textColor,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                   const SizedBox(width: 8),

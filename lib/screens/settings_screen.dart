@@ -15,6 +15,9 @@ import '../providers/transactions_provider.dart';
 import '../utils/app_logger.dart';
 import '../utils/backup_service.dart';
 import '../utils/currency_format.dart';
+import '../utils/snackbars.dart';
+import '../widgets/loading_state.dart';
+import '../widgets/sheet_header.dart';
 import 'owner_use_sheet.dart';
 import 'personal_use_log_screen.dart';
 import 'settled_debts_screen.dart';
@@ -107,11 +110,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     context: context,
                     isScrollControlled: true,
                     useSafeArea: true,
-                    shape: const RoundedRectangleBorder(
-                      borderRadius: BorderRadius.vertical(
-                        top: Radius.circular(20),
-                      ),
-                    ),
                     builder: (_) => const OwnerUseSheet(),
                   ),
                 ),
@@ -123,7 +121,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (_) => const PersonalUseLogScreen(),
+                      builder: (_) => PersonalUseLogScreen(
+                        onRecord: () async {
+                          await showModalBottomSheet(
+                            context: context,
+                            isScrollControlled: true,
+                            useSafeArea: true,
+                            builder: (_) => const OwnerUseSheet(),
+                          );
+                        },
+                      ),
                     ),
                   ),
                 ),
@@ -203,7 +210,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Widget _section(String title, {Key? key}) => Padding(
     key: key,
-    padding: const EdgeInsets.only(left: 4, bottom: 6),
+    padding: const EdgeInsets.only(bottom: 6),
     child: Text(
       title,
       style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
@@ -215,9 +222,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
       builder: (_) => _MonthlyReportSheet(month: DateTime.now()),
     );
   }
@@ -231,18 +235,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
     } catch (e, s) {
       logError('settings', e, s);
       if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Export failed: $e')));
+        showAutoDismissSnackBar(
+          ScaffoldMessenger.of(context),
+          message: userErrorMessage(
+            e,
+            fallback: 'Export failed. Please try again.',
+          ),
+        );
       }
     }
   }
 
   Future<void> _importJsonBackup(BuildContext context) async {
-    final result = await FilePicker.platform.pickFiles(type: FileType.any);
-    final path = (result == null || result.files.isEmpty)
-        ? null
-        : result.files.first.path;
+    String? path;
+    try {
+      final files = await FilePicker.pickFiles(type: FileType.any);
+      path = files.isEmpty ? null : files.first.path;
+    } catch (e, s) {
+      // B-06: picker failures are shown, never unhandled.
+      logError('settings', e, s);
+      if (context.mounted) {
+        showAutoDismissSnackBar(
+          ScaffoldMessenger.of(context),
+          message: 'The file picker failed. Please try again.',
+        );
+      }
+      return;
+    }
     if (path == null || !context.mounted) return;
 
     final confirmed = await _confirmReplace(context);
@@ -263,15 +282,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
         context.read<InventoryProvider>().loadInventory(),
       ]);
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Backup restored successfully')),
+      showAutoDismissSnackBar(
+        ScaffoldMessenger.of(context),
+        message: 'Backup restored successfully',
+        icon: Icons.check_circle,
       );
     } catch (e, s) {
       logError('settings', e, s);
       if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Import failed: $e')));
+        showAutoDismissSnackBar(
+          ScaffoldMessenger.of(context),
+          message: userErrorMessage(
+            e,
+            fallback: 'Import failed. Please try again.',
+          ),
+        );
       }
     }
   }
@@ -287,9 +312,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
     } catch (e, s) {
       logError('settings', e, s);
       if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Export failed: $e')));
+        showAutoDismissSnackBar(
+          ScaffoldMessenger.of(context),
+          message: userErrorMessage(
+            e,
+            fallback: 'Export failed. Please try again.',
+          ),
+        );
       }
     }
   }
@@ -297,16 +326,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _importRawDb(BuildContext context) async {
     String? path;
     try {
-      final result = await FilePicker.platform.pickFiles(type: FileType.any);
-      path = (result == null || result.files.isEmpty)
-          ? null
-          : result.files.first.path;
+      final files = await FilePicker.pickFiles(type: FileType.any);
+      path = files.isEmpty ? null : files.first.path;
     } catch (e, s) {
       logError('settings', e, s);
       if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('File picker failed: $e')));
+        showAutoDismissSnackBar(
+          ScaffoldMessenger.of(context),
+          message: 'The file picker failed. Please try again.',
+        );
       }
       return;
     }
@@ -331,15 +359,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
         context.read<InventoryProvider>().loadInventory(),
       ]);
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Database restored successfully')),
+      showAutoDismissSnackBar(
+        ScaffoldMessenger.of(context),
+        message: 'Database restored successfully',
+        icon: Icons.check_circle,
       );
     } catch (e, s) {
       logError('settings', e, s);
       if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Import failed: $e')));
+        showAutoDismissSnackBar(
+          ScaffoldMessenger.of(context),
+          message: userErrorMessage(
+            e,
+            fallback: 'Import failed. Please try again.',
+          ),
+        );
       }
     }
   }
@@ -422,8 +456,8 @@ class _MonthlyReportSheetState extends State<_MonthlyReportSheet> {
         builder: (context, snap) {
           if (!snap.hasData) {
             return const SizedBox(
-              height: 200,
-              child: Center(child: CircularProgressIndicator()),
+              height: 320,
+              child: LoadingState(label: 'Preparing summary…'),
             );
           }
           final r = snap.data!;
@@ -441,12 +475,11 @@ class _MonthlyReportSheetState extends State<_MonthlyReportSheet> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  '${_monthName(widget.month.month)} ${widget.month.year} Summary',
-                  style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                  ),
+                SheetHeader(
+                  icon: Icons.assessment_outlined,
+                  title:
+                      '${_monthName(widget.month.month)} ${widget.month.year} Summary',
+                  onClose: () => Navigator.pop(context),
                 ),
                 const SizedBox(height: 16),
                 _reportRow('Sales recorded', formatCurrency(r['sales'] as int)),

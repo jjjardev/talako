@@ -9,15 +9,37 @@ import 'providers/theme_provider.dart';
 import 'screens/main_shell.dart';
 import 'screens/onboarding_screen.dart';
 import 'screens/recovery_screen.dart';
-import 'utils/app_colors.dart';
+import 'utils/app_constants.dart';
+import 'utils/app_theme.dart';
+import 'widgets/brand_mark.dart';
+import 'widgets/loading_state.dart';
 
-void main() async {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final prefs = await SharedPreferences.getInstance();
-  final themeMode = ThemeProvider.loadMode(prefs);
-  const requiredVersion = 4;
-  final storedVersion = prefs.getInt('onboarding_version') ?? 0;
-  final showOnboarding = storedVersion < requiredVersion;
+  // B-23: startup prefs reads must never crash-loop launch on a corrupted
+  // stored value — fall back to defaults (system theme, show onboarding).
+  ThemeMode themeMode = ThemeMode.system;
+  var showOnboarding = true;
+  bool? initialGrouped;
+  StockFilter? initialShelfFilter;
+  ShelfSort? initialShelfSort;
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    themeMode = ThemeProvider.loadMode(prefs);
+    final storedVersion = prefs.getInt('onboarding_version') ?? 0;
+    showOnboarding = storedVersion < kOnboardingVersion;
+    // B-07: preload UI prefs so provider constructors don't race the user.
+    initialGrouped = prefs.getBool('credit_grouped');
+    final f = prefs.getInt('shelf_filter');
+    if (f != null && f >= 0 && f < StockFilter.values.length) {
+      initialShelfFilter = StockFilter.values[f];
+    }
+    if (prefs.getString('shelf_sort') == 'urgent') {
+      initialShelfSort = ShelfSort.urgent;
+    }
+  } catch (_) {
+    // defaults above stand
+  }
   runApp(
     MultiProvider(
       providers: [
@@ -25,8 +47,15 @@ void main() async {
           create: (_) => ThemeProvider(initialMode: themeMode),
         ),
         ChangeNotifierProvider(create: (_) => CustomersProvider()),
-        ChangeNotifierProvider(create: (_) => TransactionsProvider()),
-        ChangeNotifierProvider(create: (_) => InventoryProvider()),
+        ChangeNotifierProvider(
+          create: (_) => TransactionsProvider(initialGrouped: initialGrouped),
+        ),
+        ChangeNotifierProvider(
+          create: (_) => InventoryProvider(
+            initialFilter: initialShelfFilter,
+            initialSort: initialShelfSort,
+          ),
+        ),
       ],
       child: TalaKoApp(showOnboarding: showOnboarding),
     ),
@@ -46,26 +75,8 @@ class TalaKoApp extends StatelessWidget {
           title: 'TalaKo',
           debugShowCheckedModeBanner: false,
           themeMode: themeProvider.themeMode,
-          darkTheme: ThemeData.dark(useMaterial3: true).copyWith(
-            colorScheme: ColorScheme.fromSeed(
-              seedColor: const Color(0xFF00897B),
-              brightness: Brightness.dark,
-            ),
-            scaffoldBackgroundColor: const Color(0xFF121212),
-            appBarTheme: const AppBarTheme(
-              backgroundColor: Color(0xFF1E1E1E),
-              foregroundColor: Colors.white,
-            ),
-            cardTheme: const CardThemeData(color: Color(0xFF1E1E1E)),
-            extensions: const [AppColors.dark],
-          ),
-          theme: ThemeData.light(useMaterial3: true).copyWith(
-            colorScheme: ColorScheme.fromSeed(
-              seedColor: const Color(0xFF00897B),
-              brightness: Brightness.light,
-            ),
-            extensions: const [AppColors.light],
-          ),
+          theme: buildAppTheme(Brightness.light),
+          darkTheme: buildAppTheme(Brightness.dark),
           home: DatabaseGate(showOnboarding: showOnboarding),
         );
       },
@@ -104,7 +115,14 @@ class DatabaseGateState extends State<DatabaseGate> {
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
           return const Scaffold(
-            body: Center(child: CircularProgressIndicator()),
+            body: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Center(child: BrandMark()),
+                SizedBox(height: 24),
+                LoadingState(label: 'Opening your book…'),
+              ],
+            ),
           );
         }
         if (snapshot.hasError) {

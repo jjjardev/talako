@@ -43,8 +43,9 @@ android {
 
     signingConfigs {
         create("release") {
-            // Provide these via environment variables in CI or local release
-            // builds. The debug keystore must never sign a production APK.
+            // Provide ALL FOUR via environment variables in CI or local
+            // release builds (B-27: no silent alias/password fallbacks).
+            // The debug keystore must never sign a production APK.
             val keystorePath = System.getenv("TALAKO_RELEASE_KEYSTORE")
             val keystorePassword = System.getenv("TALAKO_RELEASE_KEYSTORE_PASSWORD")
             val keyAlias = System.getenv("TALAKO_RELEASE_KEY_ALIAS")
@@ -52,8 +53,8 @@ android {
             if (!keystorePath.isNullOrBlank() && !keystorePassword.isNullOrBlank()) {
                 storeFile = file(keystorePath)
                 storePassword = keystorePassword
-                this.keyAlias = keyAlias ?: "talako"
-                this.keyPassword = keyPassword ?: keystorePassword
+                if (!keyAlias.isNullOrBlank()) this.keyAlias = keyAlias
+                if (!keyPassword.isNullOrBlank()) this.keyPassword = keyPassword
             }
         }
     }
@@ -61,19 +62,39 @@ android {
     buildTypes {
         release {
             val releaseConfig = signingConfigs.getByName("release")
-            // Fail closed: a release build without a supplied keystore must
-            // never produce an unsigned or debug-signed APK. Gradle evaluates
-            // this configuration for every assembleRelease invocation, so the
-            // build aborts before packaging rather than shipping an unverifiable
-            // artifact.
-            if (releaseConfig.storeFile == null) {
-                throw GradleException(
-                    "Release builds require TALAKO_RELEASE_KEYSTORE and " +
-                        "TALAKO_RELEASE_KEYSTORE_PASSWORD. Refusing to build " +
-                        "an unsigned or debug-signed production APK."
-                )
+            // B-01: fail closed ONLY for release tasks. Gradle also evaluates
+            // this block for debug/demo builds, so gating on the requested
+            // task graph keeps credential-free debug builds working while a
+            // release build without the full keystore env still aborts
+            // before packaging (never unsigned/debug-signed).
+            // NOTE: minify/shrink intentionally stay off until a device-validated
+            // keep-rules pass exists (unobfuscated APK is a known tradeoff).
+            val requestedTasks = gradle.startParameter.taskNames.joinToString(" ")
+            if (requestedTasks.contains("Release")) {
+                val missing = mutableListOf<String>()
+                if (System.getenv("TALAKO_RELEASE_KEYSTORE").isNullOrBlank()) {
+                    missing.add("TALAKO_RELEASE_KEYSTORE")
+                }
+                if (System.getenv("TALAKO_RELEASE_KEYSTORE_PASSWORD").isNullOrBlank()) {
+                    missing.add("TALAKO_RELEASE_KEYSTORE_PASSWORD")
+                }
+                if (System.getenv("TALAKO_RELEASE_KEY_ALIAS").isNullOrBlank()) {
+                    missing.add("TALAKO_RELEASE_KEY_ALIAS")
+                }
+                if (System.getenv("TALAKO_RELEASE_KEY_PASSWORD").isNullOrBlank()) {
+                    missing.add("TALAKO_RELEASE_KEY_PASSWORD")
+                }
+                if (missing.isNotEmpty() || releaseConfig.storeFile == null) {
+                    throw GradleException(
+                        "Release builds require TALAKO_RELEASE_KEYSTORE, " +
+                            "TALAKO_RELEASE_KEYSTORE_PASSWORD, TALAKO_RELEASE_KEY_ALIAS " +
+                            "and TALAKO_RELEASE_KEY_PASSWORD. Missing: " +
+                            missing.joinToString(", ") +
+                            ". Refusing to build an unsigned or debug-signed production APK."
+                    )
+                }
+                signingConfig = releaseConfig
             }
-            signingConfig = releaseConfig
             isDebuggable = false
         }
     }

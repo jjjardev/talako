@@ -106,9 +106,15 @@ class TransactionsProvider extends ChangeNotifier {
   bool _isLoading = false;
   String? _error;
 
-  TransactionsProvider() {
+  bool _groupedTouched = false;
+  int _loadSeq = 0;
+
+  TransactionsProvider({bool? initialGrouped}) {
+    if (initialGrouped != null) _isGrouped = initialGrouped;
     SharedPreferences.getInstance()
         .then((p) {
+          // B-07: never clobber a toggle the user already made.
+          if (_groupedTouched) return;
           final stored = p.getBool('credit_grouped');
           if (stored != null && stored != _isGrouped) {
             _isGrouped = stored;
@@ -147,6 +153,7 @@ class TransactionsProvider extends ChangeNotifier {
 
   void setGrouped(bool value) {
     if (_isGrouped == value) return;
+    _groupedTouched = true;
     _isGrouped = value;
     SharedPreferences.getInstance().then(
       (p) => p.setBool('credit_grouped', value),
@@ -154,57 +161,29 @@ class TransactionsProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  int get totalOutstanding {
-    var sum = 0;
-    for (final t in _activeTransactions) {
-      sum += t.remaining;
-    }
-    return sum;
-  }
-
-  int get totalOverdue {
-    final cutoff = DateTime.now().subtract(const Duration(days: 14));
-    var sum = 0;
-    for (final t in _activeTransactions) {
-      if (DateTime.parse(t.date).isBefore(cutoff)) {
-        sum += t.remaining;
-      }
-    }
-    return sum;
-  }
-
-  int get overdueCount {
-    final cutoff = DateTime.now().subtract(const Duration(days: 14));
-    var count = 0;
-    for (final t in _activeTransactions) {
-      if (DateTime.parse(t.date).isBefore(cutoff)) {
-        count++;
-      }
-    }
-    return count;
-  }
+  // NOTE (B-28/A-22): filtered-view total getters were removed — they
+  // silently returned filter-dependent totals. Header totals use the
+  // DB-wide *All getters above.
 
   Future<List<ActiveTransaction>> _buildActiveTransactions(
     List<Map<String, dynamic>> rows,
   ) async {
     final ids = rows.map((r) => r['id'] as int).toList();
     final itemsByTxn = <int, List<TransactionItemLine>>{};
-    try {
-      final items = await _db.getItemsForTransactions(ids);
-      for (final item in items) {
-        itemsByTxn
-            .putIfAbsent(item.transactionId, () => [])
-            .add(
-              TransactionItemLine(
-                itemName: item.itemName,
-                quantity: item.quantity,
-                price: item.price,
-                subtotal: item.subtotal,
-              ),
-            );
-      }
-    } catch (e, s) {
-      logError('items-for-transactions', e, s);
+    // A-23: an items-fetch failure must fail the load (error state with
+    // retry), never render receipts with silently missing lines.
+    final items = await _db.getItemsForTransactions(ids);
+    for (final item in items) {
+      itemsByTxn
+          .putIfAbsent(item.transactionId, () => [])
+          .add(
+            TransactionItemLine(
+              itemName: item.itemName,
+              quantity: item.quantity,
+              price: item.price,
+              subtotal: item.subtotal,
+            ),
+          );
     }
     return rows.map((r) {
       return ActiveTransaction(
@@ -224,6 +203,9 @@ class TransactionsProvider extends ChangeNotifier {
   }
 
   Future<void> loadActiveTransactions() async {
+    // B-04: generation token — only the newest load may assign state.
+    final seq = ++_loadSeq;
+    bool isCurrent() => seq == _loadSeq;
     _isLoading = true;
     _error = null;
     notifyListeners();
@@ -238,27 +220,34 @@ class TransactionsProvider extends ChangeNotifier {
           : await _db.getActiveTransactionsWithCustomer(
               transcribedToBook: transcribedFlag,
             );
-      _activeTransactions = await _buildActiveTransactions(rows);
-      if (_filter == CreditBookFilter.transcribed) {
-        _transcribedTransactions = _activeTransactions;
-      } else {
-        _transcribedTransactions = await _buildActiveTransactions(
-          await _db.getTranscribedTransactions(),
-        );
-      }
-      _transcribedCount = await _db.getTranscribedCount();
-      _totalOutstandingAll = await _db.getAllOutstandingTotal();
-      _totalOverdueAll = await _db.getAllOverdueTotal();
-      _overdueCountAll = await _db.getOverdueCountAll();
+      final active = await _buildActiveTransactions(rows);
+      // A-22: transcribed lines are only (re)built when that filter is
+      // shown; other filters keep the last transcribed load (readers only
+      // consume it in the transcribed filter) plus the count for the badge.
+      final transcribedList = _filter == CreditBookFilter.transcribed
+          ? active
+          : _transcribedTransactions;
+      final transcribedCount = await _db.getTranscribedCount();
+      final totalOutstandingAll = await _db.getAllOutstandingTotal();
+      final totalOverdueAll = await _db.getAllOverdueTotal();
+      final overdueCountAll = await _db.getOverdueCountAll();
+      if (!isCurrent()) return;
+      _activeTransactions = active;
+      _transcribedTransactions = transcribedList;
+      _transcribedCount = transcribedCount;
+      _totalOutstandingAll = totalOutstandingAll;
+      _totalOverdueAll = totalOverdueAll;
+      _overdueCountAll = overdueCountAll;
     } catch (e, s) {
+      if (!isCurrent()) return;
       logError('load-active-transactions', e, s);
       _activeTransactions = [];
       _transcribedTransactions = [];
       _error = 'Please check the app data and try again.';
     } finally {
-      _isLoading = false;
+      if (isCurrent()) _isLoading = false;
     }
-    notifyListeners();
+    if (isCurrent()) notifyListeners();
   }
 
   Future<List<ActiveTransaction>> fetchCustomerTransactions(
@@ -396,14 +385,53 @@ class TransactionsProvider extends ChangeNotifier {
     int transactionId,
   ) async {
     try {
-      final snapshot = await _db.snapshotTransaction(transactionId);
+      // A-03: snapshot+delete happen in one DB transaction.
+      final snapshot = await _db.deleteTransactionWithSnapshot(transactionId);
       if (snapshot == null) return null;
-      await _db.deleteTransaction(transactionId);
       await _refreshAfterMutation();
       return snapshot;
     } catch (e, s) {
       logError('delete-transaction', e, s);
       return null;
+    }
+  }
+
+  /// Edit that returns the pre-edit snapshot captured inside the DB
+  /// transaction (A-03), for a race-safe Undo.
+  Future<Map<String, dynamic>?> editTransactionItemsWithSnapshot(
+    int transactionId,
+    List<Map<String, dynamic>> items,
+  ) async {
+    try {
+      final snapshot = await _db.editTransactionItemsWithSnapshot(
+        transactionId,
+        items,
+      );
+      await _refreshAfterMutation();
+      return snapshot;
+    } catch (e, s) {
+      logError('edit-transaction', e, s);
+      return null;
+    }
+  }
+
+  Future<bool> restoreTransactionSnapshotIfUnchanged(
+    Map<String, dynamic> snapshot, {
+    required int expectedPaid,
+    required int expectedTotal,
+  }) async {
+    try {
+      final ok = await _db.restoreTransactionSnapshotIfUnchanged(
+        snapshot,
+        expectedPaid: expectedPaid,
+        expectedTotal: expectedTotal,
+      );
+      if (!ok) return false;
+      await _refreshAfterMutation();
+      return true;
+    } catch (e, s) {
+      logError('restore-transaction-undo', e, s);
+      return false;
     }
   }
 
@@ -451,7 +479,9 @@ class TransactionsProvider extends ChangeNotifier {
     List<Map<String, dynamic>> snapshots,
   ) async {
     try {
-      await _db.restorePaymentSnapshots(snapshots);
+      // A-02: DB verifies every receipt is still settled before restoring.
+      final ok = await _db.restorePaymentSnapshots(snapshots);
+      if (!ok) return false;
       await _refreshAfterMutation();
       return true;
     } catch (e, s) {

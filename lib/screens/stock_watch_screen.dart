@@ -4,10 +4,14 @@ import 'package:provider/provider.dart';
 import '../models/item.dart';
 import '../models/stock_enums.dart';
 import '../providers/inventory_provider.dart';
+import '../utils/app_colors.dart';
 import '../utils/currency_format.dart';
 import '../utils/money.dart';
 import '../utils/snackbars.dart';
 import '../widgets/alphabet_strip.dart';
+import '../widgets/empty_state.dart';
+import '../widgets/loading_state.dart';
+import '../widgets/sheet_header.dart';
 import 'add_item_sheet.dart';
 
 class StockWatchScreen extends StatefulWidget {
@@ -19,9 +23,11 @@ class StockWatchScreen extends StatefulWidget {
 
 class _StockWatchScreenState extends State<StockWatchScreen> {
   final ScrollController _scroll = ScrollController();
+  final TextEditingController _searchController = TextEditingController();
 
   @override
   void dispose() {
+    _searchController.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -126,6 +132,29 @@ class _StockWatchScreenState extends State<StockWatchScreen> {
                 ),
               ],
             ),
+            // DB-20: shelf search (name contains).
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+              child: TextField(
+                controller: _searchController,
+                decoration: InputDecoration(
+                  hintText: 'Search shelf items...',
+                  prefixIcon: const Icon(Icons.search, size: 20),
+                  suffixIcon: inv.query.isEmpty
+                      ? null
+                      : IconButton(
+                          icon: const Icon(Icons.clear),
+                          tooltip: 'Clear search',
+                          onPressed: () {
+                            _searchController.clear();
+                            inv.setQuery('');
+                          },
+                        ),
+                  isDense: true,
+                ),
+                onChanged: inv.setQuery,
+              ),
+            ),
             Expanded(
               child: items.isEmpty
                   ? _emptyState(inv)
@@ -134,27 +163,36 @@ class _StockWatchScreenState extends State<StockWatchScreen> {
                       child: LayoutBuilder(
                         builder: (context, cons) {
                           final sorted = items;
-                          final offsets = inv.sort == ShelfSort.alpha
-                              ? AlphabetStrip.letterOffsets(
-                                  sorted.map((i) => i.name).toList(),
-                                )
-                              : const <String, int>{};
+                          // B-17: strip stays available in urgent sort too
+                          // (first occurrence in display order).
+                          final offsets = AlphabetStrip.letterOffsets(
+                            sorted.map((i) => i.name).toList(),
+                          );
+                          // DB-28: taller cards at large text scales.
+                          final scaler = MediaQuery.textScalerOf(
+                            context,
+                          ).scale(1);
+                          final aspect = scaler > 1.3
+                              ? 0.72
+                              : scaler > 1.15
+                              ? 0.85
+                              : 0.95;
                           return Stack(
                             children: [
                               GridView.builder(
                                 controller: _scroll,
                                 padding: const EdgeInsets.fromLTRB(
-                                  10,
+                                  12,
                                   4,
-                                  30,
+                                  32,
                                   90,
                                 ),
                                 gridDelegate:
-                                    const SliverGridDelegateWithMaxCrossAxisExtent(
+                                    SliverGridDelegateWithMaxCrossAxisExtent(
                                       maxCrossAxisExtent: 145,
                                       mainAxisSpacing: 6,
                                       crossAxisSpacing: 6,
-                                      childAspectRatio: 0.95,
+                                      childAspectRatio: aspect,
                                     ),
                                 itemCount: sorted.length,
                                 itemBuilder: (context, i) => _ItemCard(
@@ -177,11 +215,11 @@ class _StockWatchScreenState extends State<StockWatchScreen> {
                                             AlphabetStrip.gridScrollOffsetFor(
                                               itemIndex: offsets[l]!,
                                               availableWidth: cons.maxWidth,
-                                              horizontalPadding: 40,
+                                              horizontalPadding: 44,
                                               maxCrossAxisExtent: 145,
                                               crossAxisSpacing: 6,
                                               mainAxisSpacing: 6,
-                                              childAspectRatio: 0.95,
+                                              childAspectRatio: aspect,
                                               leadingVerticalInset: 4,
                                             );
                                         _scroll.animateTo(
@@ -212,53 +250,41 @@ class _StockWatchScreenState extends State<StockWatchScreen> {
 
   Widget _emptyState(InventoryProvider inv) {
     if (inv.isLoading) {
-      return const Center(child: CircularProgressIndicator());
+      return const LoadingState(label: 'Loading shelf…');
     }
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            Icons.inventory_2_outlined,
-            size: 64,
-            color: Colors.grey.shade400,
-          ),
-          const SizedBox(height: 16),
-          Text(
-            inv.filter == StockFilter.all
-                ? 'Your shelf is empty.\nTap + to add items you sell.'
-                : 'No items match this filter.',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 16, color: Colors.grey.shade500),
-          ),
-          const SizedBox(height: 12),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(backgroundColor: Colors.teal),
-            icon: Icon(
-              inv.filter == StockFilter.all ? Icons.add : Icons.filter_alt_off,
-              size: 18,
-            ),
-            label: Text(
-              inv.filter == StockFilter.all ? 'Add item' : 'Clear filter',
-            ),
-            onPressed: () {
-              if (inv.filter != StockFilter.all) {
-                inv.setFilter(StockFilter.all);
-                return;
-              }
-              showModalBottomSheet(
-                context: context,
-                isScrollControlled: true,
-                useSafeArea: true,
-                shape: const RoundedRectangleBorder(
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-                ),
-                builder: (_) => const AddItemSheet(),
-              );
-            },
-          ),
-        ],
-      ),
+    if (inv.query.isNotEmpty) {
+      return EmptyState(
+        icon: Icons.search_off,
+        message: 'No items match "${inv.query}".',
+        actionLabel: 'Clear search',
+        actionIcon: Icons.clear,
+        onAction: () {
+          _searchController.clear();
+          inv.setQuery('');
+        },
+      );
+    }
+    return EmptyState(
+      icon: Icons.inventory_2_outlined,
+      message: inv.filter == StockFilter.all
+          ? 'Your shelf is empty.\nTap + to add items you sell.'
+          : 'No items match this filter.',
+      actionLabel: inv.filter == StockFilter.all ? 'Add item' : 'Clear filter',
+      actionIcon: inv.filter == StockFilter.all
+          ? Icons.add
+          : Icons.filter_alt_off,
+      onAction: () {
+        if (inv.filter != StockFilter.all) {
+          inv.setFilter(StockFilter.all);
+          return;
+        }
+        showModalBottomSheet(
+          context: context,
+          isScrollControlled: true,
+          useSafeArea: true,
+          builder: (_) => const AddItemSheet(),
+        );
+      },
     );
   }
 
@@ -266,9 +292,6 @@ class _StockWatchScreenState extends State<StockWatchScreen> {
     final inv = context.read<InventoryProvider>();
     showModalBottomSheet(
       context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -290,32 +313,93 @@ class _StockWatchScreenState extends State<StockWatchScreen> {
               StockStatus.outOfStock,
             ])
               ListTile(
-                dense: true,
-                leading: Icon(Icons.circle, size: 12, color: status.color),
+                leading: Icon(
+                  Icons.circle,
+                  size: 12,
+                  color: status.colors(AppColors.of(ctx)).foreground,
+                ),
                 title: Text(status.label),
                 trailing: item.stockStatus == status
-                    ? const Icon(Icons.check, size: 18, color: Colors.teal)
+                    ? Icon(
+                        Icons.check,
+                        size: 18,
+                        color: Theme.of(ctx).colorScheme.primary,
+                      )
                     : null,
-                onTap: () {
-                  Navigator.pop(ctx);
-                  inv.setStockStatus(item.id!, status);
+                onTap: () async {
+                  final messenger = ScaffoldMessenger.of(context);
+                  final snapshot = await inv.statusSnapshot([item.id!]);
+                  if (!context.mounted) return;
+                  Navigator.of(context).pop();
+                  final ok = await inv.setStockStatus(item.id!, status);
+                  if (!context.mounted) return;
+                  if (ok) {
+                    HapticFeedback.selectionClick();
+                    showAutoDismissSnackBar(
+                      messenger,
+                      message: '${item.name} → ${status.label}',
+                      icon: Icons.check_circle,
+                      action: SnackBarAction(
+                        label: 'Undo',
+                        onPressed: () async {
+                          messenger.clearSnackBars();
+                          await inv.restoreItemStatuses(snapshot);
+                        },
+                      ),
+                    );
+                  } else {
+                    showAutoDismissSnackBar(
+                      messenger,
+                      message:
+                          'Could not update ${item.name}. Please try again.',
+                    );
+                  }
                 },
               ),
             const Divider(height: 1),
             ListTile(
-              leading: const Icon(Icons.restore, size: 20, color: Colors.teal),
+              leading: Icon(
+                Icons.restore,
+                size: 20,
+                color: Theme.of(ctx).colorScheme.primary,
+              ),
               title: const Text('Restocked - back to Well Stocked'),
               subtitle: const Text('Marks bought and stamps the date'),
-              onTap: () {
-                Navigator.pop(ctx);
-                inv.restock([item.id!]);
+              onTap: () async {
+                final messenger = ScaffoldMessenger.of(context);
+                final snapshot = await inv.statusSnapshot([item.id!]);
+                if (!context.mounted) return;
+                Navigator.of(context).pop();
+                final ok = await inv.restock([item.id!]);
+                if (!context.mounted) return;
+                if (ok) {
+                  HapticFeedback.selectionClick();
+                  showAutoDismissSnackBar(
+                    messenger,
+                    message: '${item.name} restocked',
+                    icon: Icons.check_circle,
+                    action: SnackBarAction(
+                      label: 'Undo',
+                      onPressed: () async {
+                        messenger.clearSnackBars();
+                        await inv.restoreItemStatuses(snapshot);
+                      },
+                    ),
+                  );
+                } else {
+                  showAutoDismissSnackBar(
+                    messenger,
+                    message:
+                        'Could not restock ${item.name}. Please try again.',
+                  );
+                }
               },
             ),
             ListTile(
               leading: Icon(
                 Icons.archive_outlined,
                 size: 20,
-                color: StockStatus.cold.color,
+                color: StockStatus.cold.colors(AppColors.of(ctx)).foreground,
               ),
               title: Text(StockStatus.cold.label),
               subtitle: const Text(
@@ -346,8 +430,32 @@ class _StockWatchScreenState extends State<StockWatchScreen> {
                   ),
                 );
                 if (confirmed != true) return;
+                if (!context.mounted) return;
+                final messenger = ScaffoldMessenger.of(context);
+                final snapshot = await inv.statusSnapshot([item.id!]);
                 if (ctx.mounted) Navigator.pop(ctx);
-                await inv.setStockStatus(item.id!, StockStatus.cold);
+                final ok = await inv.setStockStatus(item.id!, StockStatus.cold);
+                if (!context.mounted) return;
+                if (ok) {
+                  showAutoDismissSnackBar(
+                    messenger,
+                    message: '${item.name} archived',
+                    icon: Icons.archive_outlined,
+                    action: SnackBarAction(
+                      label: 'Undo',
+                      onPressed: () async {
+                        messenger.clearSnackBars();
+                        await inv.restoreItemStatuses(snapshot);
+                      },
+                    ),
+                  );
+                } else {
+                  showAutoDismissSnackBar(
+                    messenger,
+                    message:
+                        'Could not archive ${item.name}. Please try again.',
+                  );
+                }
               },
             ),
             ListTile(
@@ -382,9 +490,6 @@ class _StockWatchScreenState extends State<StockWatchScreen> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
       builder: (_) => _SpoilageSheet(item: item),
     );
     if (result == null) return;
@@ -398,17 +503,36 @@ class _StockWatchScreenState extends State<StockWatchScreen> {
       );
       return;
     }
-    await context.read<InventoryProvider>().logSpoilage(
+    final inv = context.read<InventoryProvider>();
+    final messenger = ScaffoldMessenger.of(context);
+    final snapshot = await inv.statusSnapshot([item.id!]);
+    final spoilageId = await inv.logSpoilage(
       item.id!,
       minor,
       noteText.isEmpty ? null : noteText,
     );
-    if (context.mounted) {
+    if (!context.mounted) return;
+    if (spoilageId == null) {
       showAutoDismissSnackBar(
-        ScaffoldMessenger.of(context),
-        message: 'Loss logged for ${item.name}',
+        messenger,
+        message: 'Could not log the loss. Please try again.',
       );
+      return;
     }
+    HapticFeedback.selectionClick();
+    showAutoDismissSnackBar(
+      messenger,
+      message: 'Loss logged for ${item.name}',
+      icon: Icons.check_circle,
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () async {
+          messenger.clearSnackBars();
+          await inv.deleteSpoilage(spoilageId);
+          await inv.restoreItemStatuses(snapshot);
+        },
+      ),
+    );
   }
 
   void _openEditor(BuildContext context, Item item) {
@@ -416,9 +540,6 @@ class _StockWatchScreenState extends State<StockWatchScreen> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
       builder: (_) => _ItemEditorSheet(item: item),
     );
   }
@@ -451,149 +572,143 @@ class _ItemCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final statusColor = item.stockStatus.color;
+    final c = AppColors.of(context);
+    final sc = item.stockStatus.colors(c);
+    final statusColor = sc.foreground;
     final statusLabel = item.stockStatus.label;
     final showPrice = item.usageType != UsageType.ingredientOnly;
     final stamp = _stampHint();
+    final bigText = MediaQuery.textScalerOf(context).scale(1) > 1.15;
 
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      margin: EdgeInsets.zero,
-      child: InkWell(
-        onTap: () async {
-          HapticFeedback.selectionClick();
-          final prev = item.stockStatus;
-          final next = prev.next();
-          await context.read<InventoryProvider>().cycleStockStatus(item.id!);
-          if (!context.mounted) return;
-          showAutoDismissSnackBar(
-            ScaffoldMessenger.of(context),
-            message: '${item.name} → ${next.label}',
-            action: SnackBarAction(
-              label: 'Undo',
-              onPressed: () => context.read<InventoryProvider>().setStockStatus(
-                item.id!,
-                prev,
+    return Semantics(
+      container: true,
+      button: true,
+      label:
+          '${item.name}, $statusLabel${stamp.isEmpty ? '' : ' $stamp'}'
+          '${showPrice ? ', ${formatCurrency(item.price)}' : ''}',
+      onTapHint: 'Double-tap to cycle stock status',
+      onLongPressHint: 'More actions for ${item.name}',
+      child: Card(
+        clipBehavior: Clip.antiAlias,
+        margin: EdgeInsets.zero,
+        child: InkWell(
+          onTap: () async {
+            HapticFeedback.selectionClick();
+            final inv = context.read<InventoryProvider>();
+            final messenger = ScaffoldMessenger.of(context);
+            final snapshot = await inv.statusSnapshot([item.id!]);
+            final applied = await inv.cycleStockStatus(item.id!);
+            if (!context.mounted) return;
+            if (applied == null) {
+              // B-21: debounced/failed taps get no fake success.
+              showAutoDismissSnackBar(
+                messenger,
+                message: 'Could not update ${item.name}. Please try again.',
+              );
+              return;
+            }
+            showAutoDismissSnackBar(
+              messenger,
+              message: '${item.name} → ${applied.label}',
+              icon: Icons.check_circle,
+              action: SnackBarAction(
+                label: 'Undo',
+                onPressed: () async {
+                  messenger.clearSnackBars();
+                  await inv.restoreItemStatuses(snapshot);
+                },
               ),
-            ),
-          );
-        },
-        onLongPress: onQuickActions,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Container(height: 5, color: statusColor),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.all(8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            item.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                        ),
-                        if (item.usageType != UsageType.retailOnly)
-                          Icon(
-                            item.usageType.icon,
-                            size: 14,
-                            color: Colors.grey,
-                          ),
-                      ],
-                    ),
-                    if (showPrice) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        formatCurrency(item.price),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: Colors.grey.shade600,
-                        ),
-                      ),
-                    ],
-                    const Spacer(),
-                    Row(
-                      children: [
-                        Icon(Icons.circle, size: 10, color: statusColor),
-                        const SizedBox(width: 4),
-                        Expanded(
-                          child: Text(
-                            stamp.isEmpty ? statusLabel : '$statusLabel $stamp',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: statusColor,
-                              fontWeight: FontWeight.w600,
+            );
+          },
+          onLongPress: onQuickActions,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(height: 5, color: statusColor.withValues(alpha: 0.55)),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              item.name,
+                              maxLines: bigText ? 2 : 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 3),
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.touch_app,
-                          size: 10,
-                          color: Colors.grey.shade400,
-                        ),
-                        const SizedBox(width: 3),
+                          if (item.usageType != UsageType.retailOnly)
+                            Icon(
+                              item.usageType.icon,
+                              size: 14,
+                              color: c.subtleText,
+                            ),
+                          // DB-04: visible twin for the long-press actions.
+                          IconButton(
+                            icon: const Icon(Icons.more_vert, size: 20),
+                            tooltip: 'More actions for ${item.name}',
+                            constraints: const BoxConstraints(
+                              minWidth: 40,
+                              minHeight: 40,
+                            ),
+                            padding: EdgeInsets.zero,
+                            onPressed: onQuickActions,
+                          ),
+                        ],
+                      ),
+                      if (showPrice) ...[
+                        const SizedBox(height: 2),
                         Text(
-                          'Tap to cycle',
+                          formatCurrency(item.price),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 10,
-                            color: Colors.grey.shade400,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: Theme.of(context).colorScheme.onSurface,
                           ),
                         ),
                       ],
-                    ),
-                  ],
+                      const Spacer(),
+                      Row(
+                        children: [
+                          Icon(Icons.circle, size: 10, color: statusColor),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Text(
+                              stamp.isEmpty
+                                  ? statusLabel
+                                  : '$statusLabel $stamp',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: statusColor,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      // DA-19: per-card "Tap to cycle" hint removed (taught in
+                      // onboarding; the ⋮ button is the visible affordance).
+                    ],
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
-}
-
-Widget _statusChip(String label, Color color, String hint) {
-  return Container(
-    constraints: const BoxConstraints(minHeight: 48),
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-    decoration: BoxDecoration(
-      color: color.withValues(alpha: 0.15),
-      borderRadius: BorderRadius.circular(20),
-      border: Border.all(color: color),
-    ),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(Icons.circle, size: 9, color: color),
-        const SizedBox(width: 6),
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-            color: color,
-          ),
-        ),
-        const SizedBox(width: 6),
-        Text(hint, style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
-      ],
-    ),
-  );
 }
 
 class _ItemEditorSheet extends StatefulWidget {
@@ -618,6 +733,7 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
     text: formatMinorPlain(widget.item.price),
   );
   String? _nameError;
+  String? _priceError;
   bool _saving = false;
 
   @override
@@ -634,13 +750,21 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
       setState(() => _nameError = 'Name cannot be empty');
       return;
     }
+    // DA-23/DB-26: inline price validation (negative prices blocked too).
+    final parsedPrice = parseMajorToMinor(_price.text.trim());
+    if (_usageType != UsageType.ingredientOnly &&
+        (parsedPrice == null || parsedPrice <= 0)) {
+      setState(() => _priceError = 'Enter a selling price above ₱0');
+      return;
+    }
     setState(() {
       _saving = true;
       _nameError = null;
+      _priceError = null;
     });
     // An empty or zero price is a real value (e.g. ingredients): persist 0
     // instead of passing null, which copyWith interprets as "keep old price".
-    final price = parseMajorToMinor(_price.text.trim());
+    final price = parsedPrice;
     final statusChanged = _stockStatus != widget.item.stockStatus;
     final nowIso = statusChanged ? DateTime.now().toIso8601String() : null;
     final error = await context.read<InventoryProvider>().updateItem(
@@ -662,9 +786,7 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
     setState(() => _saving = false);
     if (error != null) {
       setState(() => _nameError = error);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(error)));
+      showAutoDismissSnackBar(ScaffoldMessenger.of(context), message: error);
       return;
     }
     if (mounted) Navigator.pop(context);
@@ -684,15 +806,10 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                const Icon(Icons.edit_outlined, size: 20, color: Colors.teal),
-                const SizedBox(width: 8),
-                const Text(
-                  'Edit Item',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                ),
-              ],
+            SheetHeader(
+              icon: Icons.edit_outlined,
+              title: 'Edit Item',
+              onClose: () => Navigator.pop(context),
             ),
             const SizedBox(height: 12),
             TextField(
@@ -712,14 +829,20 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
             const SizedBox(height: 4),
             Text(
               'Renaming only changes the shelf. Past receipts keep the old name for audit.',
-              style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+              style: TextStyle(
+                fontSize: 12,
+                color: AppColors.of(context).subtleText,
+              ),
             ),
             if (_usageType == UsageType.ingredientOnly) ...[
               Padding(
                 padding: const EdgeInsets.only(bottom: 4),
                 child: Text(
                   'Not sold directly - no selling price needed.',
-                  style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: AppColors.of(context).subtleText,
+                  ),
                 ),
               ),
             ] else ...[
@@ -729,12 +852,18 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Selling Price (₱)',
                   prefixText: '₱ ',
-                  border: OutlineInputBorder(),
+                  border: const OutlineInputBorder(),
                   isDense: true,
+                  errorText: _priceError,
                 ),
+                onChanged: (_) {
+                  if (_priceError != null) {
+                    setState(() => _priceError = null);
+                  }
+                },
               ),
             ],
             const SizedBox(height: 12),
@@ -761,14 +890,30 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
                   child: Text('Shelf:', style: TextStyle(fontSize: 13)),
                 ),
                 Expanded(
-                  child: GestureDetector(
-                    onTap: () =>
-                        setState(() => _stockStatus = _stockStatus.next()),
-                    child: _statusChip(
-                      _stockStatus.label,
-                      _stockStatus.color,
-                      'tap to change',
-                    ),
+                  // DB-26: explicit choices instead of tap-to-cycle.
+                  child: SegmentedButton<StockStatus>(
+                    segments: [
+                      for (final s in const [
+                        StockStatus.wellStocked,
+                        StockStatus.runningLow,
+                        StockStatus.outOfStock,
+                      ])
+                        ButtonSegment(
+                          value: s,
+                          label: Text(s.label),
+                          icon: Icon(
+                            Icons.circle,
+                            size: 10,
+                            color: s.colors(AppColors.of(context)).foreground,
+                          ),
+                        ),
+                    ],
+                    selected: _stockStatus == StockStatus.cold
+                        ? <StockStatus>{}
+                        : {_stockStatus},
+                    onSelectionChanged: (sel) =>
+                        setState(() => _stockStatus = sel.first),
+                    showSelectedIcon: false,
                   ),
                 ),
               ],
@@ -785,24 +930,12 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
               ),
             ),
             const SizedBox(height: 12),
-            Row(
-              children: [
-                const Spacer(),
-                FilledButton(
-                  onPressed: _saving ? null : _save,
-                  style: FilledButton.styleFrom(backgroundColor: Colors.teal),
-                  child: _saving
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Text('Save'),
-                ),
-              ],
+            SizedBox(
+              height: 52,
+              child: FilledButton(
+                onPressed: _saving ? null : _save,
+                child: _saving ? const ButtonSpinner() : const Text('Save'),
+              ),
             ),
             const SizedBox(height: 12),
           ],
@@ -849,25 +982,10 @@ class _SpoilageSheetState extends State<_SpoilageSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                const Icon(Icons.report_problem_outlined, color: Colors.orange),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Log loss: ${widget.item.name}',
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.close),
-                  tooltip: 'Close',
-                  onPressed: () => Navigator.pop(context),
-                ),
-              ],
+            SheetHeader(
+              icon: Icons.report_problem_outlined,
+              title: 'Log loss: ${widget.item.name}',
+              onClose: () => Navigator.pop(context),
             ),
             const SizedBox(height: 12),
             TextField(

@@ -8,7 +8,8 @@ import 'providers/customers_provider.dart';
 import 'providers/inventory_provider.dart';
 import 'providers/transactions_provider.dart';
 import 'providers/theme_provider.dart';
-import 'utils/app_colors.dart';
+import 'utils/app_constants.dart';
+import 'utils/app_theme.dart';
 
 /// Demo entry — side-by-side install (`com.talako.app.demo`, `TalaKo Demo`).
 /// Same codebase, separate DB (`talako_demo.db`), preset local data, no internet.
@@ -22,20 +23,32 @@ Future<void> main() async {
 
   final prefs = await SharedPreferences.getInstance();
   final themeMode = ThemeProvider.loadMode(prefs);
-  const requiredVersion = 4;
   final storedVersion = prefs.getInt('onboarding_version') ?? 0;
   final demoVersion = prefs.getInt('demo_version') ?? 0;
+  final initialGrouped = prefs.getBool('credit_grouped');
+  StockFilter? initialShelfFilter;
+  final f = prefs.getInt('shelf_filter');
+  if (f != null && f >= 0 && f < StockFilter.values.length) {
+    initialShelfFilter = StockFilter.values[f];
+  }
+  final initialShelfSort = prefs.getString('shelf_sort') == 'urgent'
+      ? ShelfSort.urgent
+      : null;
 
-  // Seed once per install (or after demo_version bump).
+  // Seed once per install (or after demo_version bump). B-15: only stamp
+  // demo_version when seeding verified complete, so failures retry.
   if (demoVersion < DemoSeeder.demoVersion) {
-    await DemoSeeder.seed();
-    await prefs.setInt('demo_version', DemoSeeder.demoVersion);
-    // Skip onboarding for instant demo showcase — comment next line to keep tutorial.
-    await prefs.setInt('onboarding_version', 999);
+    final ok = await DemoSeeder.seed();
+    if (ok) {
+      await prefs.setInt('demo_version', DemoSeeder.demoVersion);
+      // Skip onboarding for instant demo showcase — comment next line to keep tutorial.
+      await prefs.setInt('onboarding_version', 999);
+    }
   }
 
   final showOnboarding =
-      (prefs.getInt('onboarding_version') ?? storedVersion) < requiredVersion;
+      (prefs.getInt('onboarding_version') ?? storedVersion) <
+      kOnboardingVersion;
 
   runApp(
     MultiProvider(
@@ -44,8 +57,15 @@ Future<void> main() async {
           create: (_) => ThemeProvider(initialMode: themeMode),
         ),
         ChangeNotifierProvider(create: (_) => CustomersProvider()),
-        ChangeNotifierProvider(create: (_) => TransactionsProvider()),
-        ChangeNotifierProvider(create: (_) => InventoryProvider()),
+        ChangeNotifierProvider(
+          create: (_) => TransactionsProvider(initialGrouped: initialGrouped),
+        ),
+        ChangeNotifierProvider(
+          create: (_) => InventoryProvider(
+            initialFilter: initialShelfFilter,
+            initialSort: initialShelfSort,
+          ),
+        ),
       ],
       child: TalaKoDemoApp(showOnboarding: showOnboarding),
     ),
@@ -65,26 +85,8 @@ class TalaKoDemoApp extends StatelessWidget {
           title: 'TalaKo Demo',
           debugShowCheckedModeBanner: false,
           themeMode: themeProvider.themeMode,
-          darkTheme: ThemeData.dark(useMaterial3: true).copyWith(
-            colorScheme: ColorScheme.fromSeed(
-              seedColor: const Color(0xFF00897B),
-              brightness: Brightness.dark,
-            ),
-            scaffoldBackgroundColor: const Color(0xFF121212),
-            appBarTheme: const AppBarTheme(
-              backgroundColor: Color(0xFF1E1E1E),
-              foregroundColor: Colors.white,
-            ),
-            cardTheme: const CardThemeData(color: Color(0xFF1E1E1E)),
-            extensions: const [AppColors.dark],
-          ),
-          theme: ThemeData.light(useMaterial3: true).copyWith(
-            colorScheme: ColorScheme.fromSeed(
-              seedColor: const Color(0xFF00897B),
-              brightness: Brightness.light,
-            ),
-            extensions: const [AppColors.light],
-          ),
+          theme: buildAppTheme(Brightness.light),
+          darkTheme: buildAppTheme(Brightness.dark),
           home: DatabaseGate(showOnboarding: showOnboarding),
         );
       },

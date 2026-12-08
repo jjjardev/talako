@@ -9,6 +9,8 @@ int? parseMajorToMinor(String input) {
   if (text.isEmpty) return null;
   final negative = text.startsWith('-');
   if (negative) text = text.substring(1);
+  // A bare '-' (or '-.') is not a number.
+  if (text.isEmpty || text == '.') return null;
   final parts = text.split('.');
   if (parts.length > 2) return null;
   final whole = parts[0].isEmpty ? '0' : parts[0];
@@ -16,16 +18,19 @@ int? parseMajorToMinor(String input) {
   final fraction = parts.length == 2 ? parts[1] : '';
   if (fraction.isNotEmpty && !RegExp(r'^\d+$').hasMatch(fraction)) return null;
 
-  final wholeValue = int.tryParse(whole);
+  // BigInt parse so absurdly long inputs overflow-check reliably instead of
+  // wrapping around int64 silently.
+  final wholeValue = BigInt.tryParse(whole);
   if (wholeValue == null) return null;
   final padded = fraction.padRight(3, '0');
   final centsValue = int.tryParse(padded.substring(0, 2));
   if (centsValue == null) return null;
-  var minor = wholeValue * 100 + centsValue;
-  if (padded.length > 2 && int.parse(padded[2]) >= 5) minor++;
-  // Guard against integer overflow on absurdly long inputs.
-  if (minor.isNegative && !negative) return null;
-  return negative ? -minor : minor;
+  var minor = wholeValue * BigInt.from(100) + BigInt.from(centsValue);
+  if (padded.length > 2 && int.parse(padded[2]) >= 5) minor += BigInt.one;
+  // Reject anything beyond exact double/integer safe range for centavos.
+  if (minor > BigInt.from(9007199254740991)) return null;
+  final value = minor.toInt();
+  return negative ? -value : value;
 }
 
 /// Major-unit plain text for editable fields: 1234 -> "12.34".

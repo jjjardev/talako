@@ -15,9 +15,6 @@ Future<void> openPayFlow(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-    ),
     builder: (_) => PaySheet(
       transactionId: t.id,
       customerName: t.customerName,

@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'package:flutter/foundation.dart';
 import '../database/database_helper.dart';
 import '../models/customer.dart';
@@ -9,8 +8,6 @@ class CustomersProvider extends ChangeNotifier {
   final DatabaseHelper _db = DatabaseHelper.instance;
   List<CustomerSummary> _summaries = [];
   List<Customer> _allCustomers = [];
-  String _search = '';
-  Timer? _debounce;
 
   List<CustomerSummary> get summaries => _summaries;
   List<Customer> get customers => _allCustomers;
@@ -26,7 +23,6 @@ class CustomersProvider extends ChangeNotifier {
       for (final row in rows) {
         final id = row['id'] as int;
         final name = row['name'] as String;
-        if (!_matchesSearch(name)) continue;
         final customer = Customer(
           id: id,
           name: name,
@@ -43,9 +39,7 @@ class CustomersProvider extends ChangeNotifier {
         );
       }
 
-      if (_search.isEmpty) {
-        allCustomers.addAll(summaries.map((s) => s.customer));
-      }
+      allCustomers.addAll(summaries.map((s) => s.customer));
 
       _summaries = summaries;
       _allCustomers = allCustomers;
@@ -59,7 +53,7 @@ class CustomersProvider extends ChangeNotifier {
 
   Future<void> loadAllCustomers() async {
     try {
-      _allCustomers = await _db.getAllCustomers(search: _search);
+      _allCustomers = await _db.getAllCustomers();
     } catch (e, s) {
       logError('load-all-customers', e, s);
       _allCustomers = [];
@@ -67,32 +61,17 @@ class CustomersProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  @override
-  void dispose() {
-    _debounce?.cancel();
-    super.dispose();
-  }
+  // NOTE (B-28): the unused debounced setSearch API (zero UI callers, and
+  // its load pair raced on _allCustomers) was removed. Screens filter
+  // summaries client-side instead.
 
-  bool _matchesSearch(String name) {
-    if (_search.isEmpty) return true;
-    return name.toLowerCase().contains(_search.toLowerCase());
-  }
-
-  void setSearch(String query) {
-    _search = query;
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 300), () {
-      loadCustomers();
-      loadAllCustomers();
-    });
-  }
-
+  /// Atomic get-or-create via the DB layer (A-14).
   Future<Customer?> getOrCreateCustomer(String name) async {
-    var customer = await _db.getCustomerByName(name);
-    if (customer == null) {
-      final id = await _db.insertCustomer(Customer(name: name));
-      customer = await _db.getCustomerById(id);
+    try {
+      return await _db.getOrCreateCustomer(name);
+    } catch (e, s) {
+      logError('get-or-create-customer', e, s);
+      return null;
     }
-    return customer;
   }
 }

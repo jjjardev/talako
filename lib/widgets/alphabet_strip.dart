@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 
-/// Contacts-style A-Z index strip. Renders only the letters that exist.
-///
-/// Deliberately tap-per-letter (onTapDown for instant response): a
-/// drag-along-the-strip implementation loses the gesture arena to the
+/// Contacts-style A-Z index strip. Renders only the letters that exist,
+/// inside a translucent pill so letters stay legible over scrolling cards
+/// (DA-18). Deliberately tap-per-letter (onTapDown for instant response):
+/// a drag-along-the-strip implementation loses the gesture arena to the
 /// scroll views underneath and feels dead on real devices.
-class AlphabetStrip extends StatelessWidget {
+class AlphabetStrip extends StatefulWidget {
   final List<String> letters;
   final ValueChanged<String> onLetter;
 
@@ -54,35 +54,55 @@ class AlphabetStrip extends StatelessWidget {
     final cardHeight = cardWidth / childAspectRatio;
     final row = itemIndex ~/ columns;
     // leadingVerticalInset = the grid's top padding (content starts there).
-    return leadingVerticalInset + row * (cardHeight + mainAxisSpacing);
+    return leadingVerticalInset + row * (mainAxisSpacing + cardHeight);
   }
 
   @override
+  State<AlphabetStrip> createState() => _AlphabetStripState();
+}
+
+class _AlphabetStripState extends State<AlphabetStrip> {
+  String? _pressed;
+
+  @override
   Widget build(BuildContext context) {
-    if (letters.length < 2) return const SizedBox.shrink();
+    if (widget.letters.length < 2) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
     return Container(
-      width: 24,
+      width: 36,
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.88),
+        borderRadius: BorderRadius.circular(18),
+      ),
       alignment: Alignment.center,
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          for (final l in letters)
+          for (final l in widget.letters)
             Expanded(
               child: Semantics(
                 button: true,
                 label: 'Jump to $l',
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTapDown: (_) => onLetter(l),
+                  onTapDown: (_) {
+                    setState(() => _pressed = l);
+                    widget.onLetter(l);
+                  },
+                  onTapUp: (_) => setState(() => _pressed = null),
+                  onTapCancel: () => setState(() => _pressed = null),
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(minHeight: 28),
                     child: Center(
                       child: Text(
                         l,
                         style: TextStyle(
-                          fontSize: _fontSize(l),
+                          fontSize: 11,
                           fontWeight: FontWeight.bold,
-                          color: Theme.of(context).colorScheme.primary,
+                          color: _pressed == l
+                              ? scheme.primary
+                              : scheme.onSurface,
                         ),
                       ),
                     ),
@@ -94,6 +114,4 @@ class AlphabetStrip extends StatelessWidget {
       ),
     );
   }
-
-  double _fontSize(String l) => l.length > 1 ? 9 : 11;
 }

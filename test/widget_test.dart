@@ -52,6 +52,9 @@ void main() {
     await db.markTranscribed(bookId);
     provider = TransactionsProvider();
     await provider.loadActiveTransactions();
+    // A-22: populate the transcribed list, then return to the Active filter.
+    await provider.setFilter(CreditBookFilter.transcribed);
+    await provider.setFilter(CreditBookFilter.active);
     uiProvider = TestTransactionsProvider(provider);
   });
 

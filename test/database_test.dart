@@ -165,7 +165,7 @@ void main() {
         {'item_name': 'Item B', 'quantity': 2, 'price': 500, 'subtotal': 1000},
       ]);
 
-      final rows = await db.getGroupedActiveTransactions();
+      final rows = await db.getGroupedOpenTransactions();
       final row = rows.firstWhere(
         (r) => r['customer_name'] == 'Grouped Customer',
       );

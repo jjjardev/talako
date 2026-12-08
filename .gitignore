@@ -48,8 +48,14 @@ app.*.map.json
 
 
 
-# Project docs (not tracked in git)
-DOCUMENTATION.md
+# Signing secrets — never commit keystores or env files (B-14)
+*.jks
+*.keystore
+*.p12
+.env
+.env.*
+!*.env.example
+keystore.properties
 
 # Demo builds — local only, not tracked
 *.apk
@@ -60,6 +66,5 @@ talako-demo.apk
 # OS files
 Thumbs.db
 
-# Local specification drafts
-TalaKo_v2.15.0_Specification.md
-FIX_PLAN.md
+# NOTE (B-26): DOCUMENTATION.md and the specification are tracked source
+# docs, not local drafts — do not re-ignore them.

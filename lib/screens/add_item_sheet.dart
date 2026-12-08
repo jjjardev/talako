@@ -2,7 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/stock_enums.dart';
 import '../providers/inventory_provider.dart';
+import '../utils/app_colors.dart';
 import '../utils/money.dart';
+import '../utils/snackbars.dart';
+import '../widgets/loading_state.dart';
+import '../widgets/sheet_header.dart';
 
 class AddItemSheet extends StatefulWidget {
   const AddItemSheet({super.key});
@@ -14,9 +18,11 @@ class AddItemSheet extends StatefulWidget {
 class _AddItemSheetState extends State<AddItemSheet> {
   final _nameController = TextEditingController();
   final _priceController = TextEditingController();
-  bool _notSoldDirectly = false;
+  UsageType _usageType = UsageType.retailOnly;
   StockStatus _stockStatus = StockStatus.wellStocked;
   bool _saving = false;
+  String? _nameError;
+  String? _priceError;
 
   @override
   void dispose() {
@@ -29,32 +35,33 @@ class _AddItemSheetState extends State<AddItemSheet> {
     final name = _nameController.text.trim();
     final price = parseMajorToMinor(_priceController.text.trim()) ?? 0;
     if (name.isEmpty) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Enter item name')));
+      setState(() => _nameError = 'Enter item name');
       return;
     }
-    if (!_notSoldDirectly && price <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter a selling price above 0')),
-      );
+    // DB-26: ingredients have no selling price; everyone else needs > ₱0.
+    if (_usageType != UsageType.ingredientOnly && price <= 0) {
+      setState(() => _priceError = 'Enter a selling price above ₱0');
       return;
     }
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+      _nameError = null;
+      _priceError = null;
+    });
     final error = await context.read<InventoryProvider>().addItem(
       name: name,
-      price: price,
-      usageType: _notSoldDirectly
-          ? UsageType.ingredientOnly
-          : UsageType.retailOnly,
+      price: _usageType == UsageType.ingredientOnly ? 0 : price,
+      usageType: _usageType,
       stockStatus: _stockStatus,
     );
     if (!mounted) return;
     setState(() => _saving = false);
     if (error != null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(error)));
+      if (error.contains('already exists')) {
+        setState(() => _nameError = error);
+      } else {
+        showAutoDismissSnackBar(ScaffoldMessenger.of(context), message: error);
+      }
       return;
     }
     Navigator.pop(context);
@@ -62,6 +69,7 @@ class _AddItemSheetState extends State<AddItemSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final subtle = AppColors.of(context).subtleText;
     return Padding(
       padding: EdgeInsets.only(
         bottom: MediaQuery.of(context).viewInsets.bottom,
@@ -74,126 +82,117 @@ class _AddItemSheetState extends State<AddItemSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                const Icon(Icons.add_circle_outline),
-                const SizedBox(width: 8),
-                const Text(
-                  'Add Item',
-                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-                ),
-                const Spacer(),
-                IconButton(
-                  icon: const Icon(Icons.close),
-                  tooltip: 'Close',
-                  onPressed: () => Navigator.pop(context),
-                ),
-              ],
+            SheetHeader(
+              icon: Icons.add_circle_outline,
+              title: 'Add Item',
+              onClose: () => Navigator.pop(context),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: _nameController,
               autofocus: true,
               textCapitalization: TextCapitalization.words,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Item name',
-                border: OutlineInputBorder(),
+                border: const OutlineInputBorder(),
+                errorText: _nameError,
               ),
+              onChanged: (_) {
+                if (_nameError != null) setState(() => _nameError = null);
+              },
             ),
             const SizedBox(height: 12),
-            TextField(
-              controller: _priceController,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
+            if (_usageType == UsageType.ingredientOnly)
+              Text(
+                'Ingredient — no selling price needed.',
+                style: TextStyle(fontSize: 13, color: subtle),
+              )
+            else
+              TextField(
+                controller: _priceController,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: InputDecoration(
+                  labelText: 'Selling Price (₱)',
+                  prefixText: '₱ ',
+                  border: const OutlineInputBorder(),
+                  errorText: _priceError,
+                ),
+                onChanged: (_) {
+                  if (_priceError != null) {
+                    setState(() => _priceError = null);
+                  }
+                },
               ),
-              decoration: const InputDecoration(
-                labelText: 'Selling Price (₱)',
-                prefixText: '₱ ',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Not sold directly (ingredient)'),
-              value: _notSoldDirectly,
-              onChanged: (v) => setState(() => _notSoldDirectly = v ?? false),
+            const SizedBox(height: 12),
+            // B-18/DA-23: same 3-way control as the editor, with captions.
+            SegmentedButton<UsageType>(
+              segments: const [
+                ButtonSegment(
+                  value: UsageType.retailOnly,
+                  label: Text('Retail'),
+                  icon: Icon(Icons.storefront_outlined, size: 18),
+                ),
+                ButtonSegment(
+                  value: UsageType.ingredientOnly,
+                  label: Text('Ingredient'),
+                  icon: Icon(Icons.soup_kitchen_outlined, size: 18),
+                ),
+                ButtonSegment(
+                  value: UsageType.both,
+                  label: Text('Both'),
+                  icon: Icon(Icons.restaurant_menu, size: 18),
+                ),
+              ],
+              selected: {_usageType},
+              onSelectionChanged: (s) => setState(() => _usageType = s.first),
             ),
             const SizedBox(height: 4),
+            Text(switch (_usageType) {
+              UsageType.retailOnly => 'Sold directly to customers',
+              UsageType.ingredientOnly => 'Used to prepare other items',
+              UsageType.both => 'Sold directly and used in prep',
+            }, style: TextStyle(fontSize: 12, color: subtle)),
+            const SizedBox(height: 12),
             Row(
               children: [
                 const SizedBox(
-                  width: 48,
+                  width: 92,
                   child: Text('Shelf:', style: TextStyle(fontSize: 13)),
                 ),
                 Expanded(
-                  child: GestureDetector(
-                    onTap: () =>
-                        setState(() => _stockStatus = _stockStatus.next()),
-                    child: Container(
-                      constraints: const BoxConstraints(minHeight: 48),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 12,
+                  child: SegmentedButton<StockStatus>(
+                    segments: const [
+                      ButtonSegment(
+                        value: StockStatus.wellStocked,
+                        label: Text('Well'),
                       ),
-                      decoration: BoxDecoration(
-                        color: _stockStatus.color.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: _stockStatus.color),
+                      ButtonSegment(
+                        value: StockStatus.runningLow,
+                        label: Text('Low'),
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.circle,
-                            size: 9,
-                            color: _stockStatus.color,
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            _stockStatus.label,
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: _stockStatus.color,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            'tap to change',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: Colors.grey.shade600,
-                            ),
-                          ),
-                        ],
+                      ButtonSegment(
+                        value: StockStatus.outOfStock,
+                        label: Text('Out'),
                       ),
-                    ),
+                    ],
+                    selected: {_stockStatus},
+                    onSelectionChanged: (s) =>
+                        setState(() => _stockStatus = s.first),
+                    showSelectedIcon: false,
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 16),
             SizedBox(
-              height: 48,
-              child: ElevatedButton(
+              height: 52,
+              child: FilledButton(
                 onPressed: _saving ? null : _save,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.teal,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
                 child: _saving
-                    ? const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Text('Save Item', style: TextStyle(fontSize: 16)),
+                    ? const ButtonSpinner()
+                    : const Text('Save Item'),
               ),
             ),
             const SizedBox(height: 16),
