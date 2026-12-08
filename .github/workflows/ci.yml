@@ -18,7 +18,9 @@ jobs:
           channel: stable
           cache: true
       - name: Install dependencies
-        run: flutter pub get --locked
+        # NOTE: Flutter 3.41's `flutter pub get` rejects --locked (exit 64);
+        # plain pub get still prefers the committed pubspec.lock.
+        run: flutter pub get
       - name: Format gate
         run: dart format --set-exit-if-changed lib test
       - name: Static analysis gate
