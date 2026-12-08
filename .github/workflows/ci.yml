@@ -41,7 +41,9 @@ jobs:
             echo "::error::Potential secret found in repository"
             exit 1
           fi
-          if git grep -niE 'password\s*=\s*[^ ]+' -- '*.dart' '*.kts' '*.yaml' '*.yml'; then
+          # Quoted-literal assignments only: env reads like
+          # `val keystorePassword = System.getenv(...)` are legitimate.
+          if git grep -niE "(password|passwd|secret)[[:space:]]*[:=][[:space:]]*(\"[^\"]+\"|'[^']+')" -- '*.dart' '*.kts' '*.yaml' '*.yml'; then
             echo "::error::Hardcoded password assignment found"
             exit 1
           fi
