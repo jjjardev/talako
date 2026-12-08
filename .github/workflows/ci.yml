@@ -17,6 +17,12 @@ jobs:
           flutter-version: '3.41.7'
           channel: stable
           cache: true
+      # Flutter 3.41's Gradle plugin rejects JDK 25 (runner default);
+      # JDK 21 is the tested toolchain for this AGP/Kotlin combo.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
       - name: Install dependencies
         # NOTE: Flutter 3.41's `flutter pub get` rejects --locked (exit 64);
         # plain pub get still prefers the committed pubspec.lock.
